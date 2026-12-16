@@ -18,6 +18,8 @@ This is step 1: the agents can chat, read and research. They have no GitHub or N
 
 The roster is `agents.toml`. Every agent follows `prompts/team-rules.md` and runs with the permission rules in `claude/agent-settings.json`.
 
+`channel/` holds the pmj-events channel for step 2, which brings ticket events into a session and lets agents message each other. The launcher doesn't load it yet. See `channel/README.md`.
+
 ## Where things live (in WSL, user `pmj`)
 
 | Path | Contents |
@@ -76,6 +78,8 @@ No secret is stored in the repo.
 | `launch.sh start` | Starts every agent that isn't running |
 
 Agents run in Claude Code's default permission mode (`--permission-mode default`), so any action outside the allow list in `claude/agent-settings.json` asks you first. The prompt is also sent to that agent's Telegram chat, so you can approve or deny it from your phone.
+
+The same settings deny every agent its file tools on `~/.config/pmj-agents/`, which holds the bot tokens and other secrets, even if you approve. Claude Code also applies that rule to file commands it recognizes in Bash, such as `cat` and `head`, but not to every way a shell can read a file, so don't approve a command that touches that folder.
 
 **Update to the latest `master`:** run `git -C ~/pmj/repo pull --ff-only`, then `launch.sh restart`.
 
