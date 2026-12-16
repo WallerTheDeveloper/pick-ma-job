@@ -6,7 +6,7 @@
 #   launch.sh set-token <name>                store an agent's bot token (input hidden)
 #   launch.sh start [--hold] [name...]        start agents (all by default) in tmux
 #   launch.sh stop [name...]                  stop agents (all by default)
-#   launch.sh restart [name...]               stop, then start
+#   launch.sh restart [--hold] [name...]      stop, then start
 #   launch.sh status                          one line per agent
 #   launch.sh attach                          open the tmux session
 #
@@ -279,6 +279,16 @@ cmd_stop() {
   done
 }
 
+# Stops the named agents (all by default), then starts them. Passes --hold to start only.
+cmd_restart() {
+  local arg names=()
+  for arg in "$@"; do
+    [[ "$arg" == "--hold" ]] || names+=("$arg")
+  done
+  cmd_stop "${names[@]}"
+  cmd_start "$@"
+}
+
 cmd_status() {
   need tmux python3
   local name token
@@ -300,7 +310,7 @@ main() {
     set-token) cmd_set_token "$@" ;;
     start) cmd_start "$@" ;;
     stop) cmd_stop "$@" ;;
-    restart) cmd_stop "$@"; cmd_start "$@" ;;
+    restart) cmd_restart "$@" ;;
     status) cmd_status ;;
     attach) need tmux; exec tmux attach -t "=$SESSION" ;;
     *) die "unknown command '$cmd'" ;;

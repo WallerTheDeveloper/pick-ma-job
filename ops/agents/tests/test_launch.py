@@ -152,6 +152,10 @@ def test_setup_token_start_status_stop(world: dict[str, object]) -> None:
     assert wait_for(lambda: "lead       running  up" in launch(world, "status"))
     assert "already running" in launch(world, "start", "lead")
 
+    out = launch(world, "restart", "lead")
+    assert "lead: stopped" in out and "lead: started" in out
+    assert wait_for(lambda: "lead       running  up" in launch(world, "status"))
+
     assert "lead: stopped" in launch(world, "stop", "lead")
     assert "lead       none" in launch(world, "status")
     assert "stopped all agents" in launch(world, "stop")
@@ -165,6 +169,22 @@ def test_set_token_refuses_garbage(world: dict[str, object]) -> None:
     )
     assert result.returncode == 1
     assert "does not look like a bot token" in result.stderr
+
+
+def test_restart_passes_hold_to_start_only(world: dict[str, object]) -> None:
+    launch(world, "setup", "--telegram-user-id", "1")
+    env = dict(world["env"])  # type: ignore[arg-type]
+    proc = subprocess.Popen(
+        ["bash", str(world["launch"]), "restart", "--hold", "lead"],
+        env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    )
+    try:
+        # --hold ends in `sleep infinity`, so the process stays up instead of failing.
+        time.sleep(2)
+        assert proc.poll() is None, proc.communicate()
+    finally:
+        proc.terminate()
+        proc.wait(timeout=10)
 
 
 def test_unknown_agent_is_refused(world: dict[str, object]) -> None:
