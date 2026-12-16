@@ -13,6 +13,8 @@
 #            the worktree folder and the Telegram state folder.
 #   display  the name the agent uses in Telegram.
 #   skill    the BMAD skill that gives the agent its persona (.claude/skills/<skill>).
+#   port     the agent's pmj-events channel port on 127.0.0.1 (1024-65535, unique). The
+#            dispatcher posts ticket events and agent messages there.
 #   role     one line: what the human asks this agent for.
 #   notion   optional, default false. true gives the agent the Notion tools, acting as the
 #            "PMJ agents" integration, once NOTION_TOKEN is in ~/.config/pmj-agents/.env.
@@ -22,41 +24,52 @@
 #
 # [plans] maps each Notion "Plan" to the release branch its PRs target. Agents never
 # open PRs into master; the human creates the release branch and merges it into master.
+#
+# [dispatcher] configures ops/agents/dispatcher: its port on 127.0.0.1, the Notion data source
+# of the Tickets database, the developer slots that get Approved tickets (each needs
+# github = true and notion = true), the product owner who gets Changes Requested, and the
+# agent who gets the dispatcher's alerts and passes them to the human.
 
 [[agent]]
 name = "lead"
 display = "Lead"
 skill = "bmad"
+port = 8801
 role = "Your entry point: questions about the team and BMAD, and which agent to ask for what."
 
 [[agent]]
 name = "mary"
 display = "Mary"
 skill = "bmad-agent-analyst"
+port = 8802
 role = "Business analyst: market, domain and competitor research on request."
 
 [[agent]]
 name = "john"
 display = "John"
 skill = "bmad-agent-pm"
+port = 8803
 role = "Product manager: requirements and PRDs on request."
 
 [[agent]]
 name = "sally"
 display = "Sally"
 skill = "bmad-agent-ux-designer"
+port = 8804
 role = "UX designer: UX and visual design on request."
 
 [[agent]]
 name = "winston"
 display = "Winston"
 skill = "bmad-agent-architect"
+port = 8805
 role = "Architect: technical architecture and design decisions on request."
 
 [[agent]]
 name = "sofia"
 display = "Sofia"
 skill = "bmad-agent-po"
+port = 8806
 role = "Product owner: writes and refines agent tickets."
 notion = true
 github = true
@@ -65,6 +78,7 @@ github = true
 name = "amelia-1"
 display = "Amelia 1"
 skill = "bmad-agent-dev"
+port = 8811
 role = "Developer: implements approved agent tickets."
 notion = true
 github = true
@@ -73,6 +87,7 @@ github = true
 name = "amelia-2"
 display = "Amelia 2"
 skill = "bmad-agent-dev"
+port = 8812
 role = "Developer: implements approved agent tickets."
 notion = true
 github = true
@@ -81,13 +96,22 @@ github = true
 name = "murat"
 display = "Murat"
 skill = "bmad-tea"
+port = 8807
 role = "Test architect: test strategy and test reviews on request."
 
 [[agent]]
 name = "smithy"
 display = "Smithy"
 skill = "bmad-toolsmith"
+port = 8808
 role = "Toolsmith: builds new agents and skills for the team."
 
 [plans]
 "v2.0.0-landing" = "release/v2.0.0"
+
+[dispatcher]
+port = 8790
+notion_data_source = "433012c7-399b-8184-8b3c-000b3cbe1ab4"
+developers = ["amelia-1", "amelia-2"]
+product_owner = "sofia"
+lead = "lead"

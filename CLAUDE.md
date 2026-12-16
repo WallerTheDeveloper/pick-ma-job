@@ -137,6 +137,7 @@ ops/agents/launch.sh start|stop|restart [name...]
 ops/agents/launch.sh status
 pytest ops/agents/tests               # roster and launcher tests (need tmux)
 (cd ops/agents/channel && bun install && bun test)  # pmj-events channel tests
+(cd ops/agents/dispatcher && bun install && bun test)  # dispatcher tests
 ```
 
 ## Code Conventions

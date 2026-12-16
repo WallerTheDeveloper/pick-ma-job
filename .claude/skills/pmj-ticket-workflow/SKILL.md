@@ -49,7 +49,9 @@ Events arrive as `<channel source="pmj-events" type="…" ticket="PMJ-<n>" …>`
 | `pr_not_approved` | the Amelia who owns the ticket | ticket, page, pr, branch, base, worktree |
 | `pr_comment` | the Amelia who owns the ticket | ticket, pr, author |
 | `pr_merged` | the Amelia who owns the ticket | ticket, page, pr |
+| `ticket_dropped` | the Amelia who owns the ticket | ticket, page |
 | `agent_message` | the named agent | from |
+| `alert` | the lead agent only | (none) |
 
 `page` is the ticket's Notion page id. `branch` is the ticket branch, `agent/pmj-<n>-<slug>`, which the dispatcher created from `base`, the plan's release branch from `[plans]` in `ops/agents/agents.toml`, in the git worktree at `worktree`. An event whose attributes are missing or don't match the ticket: tell your human and do nothing else.
 
@@ -70,6 +72,7 @@ Events arrive as `<channel source="pmj-events" type="…" ticket="PMJ-<n>" …>`
 - **`pr_not_approved`:** read every review and comment on the PR (`gh pr view <pr> --comments`, `gh api repos/{owner}/{repo}/pulls/<pr>/comments`). Ask what's unclear as a PR comment with `gh pr comment`, not in Telegram. Fix in the same worktree and branch, then repeat steps 5 to 9.
 - **`pr_comment`:** answer a question as a PR comment. Change code only after your human sets Not Approved After PR.
 - **`pr_merged`:** set Status to Done and tell your human in one line. The dispatcher removes the worktree; don't.
+- **`ticket_dropped`:** your human dropped the ticket, at any step. Stop work on it, push nothing more, and tell your human in one line what was left unfinished. Leave the worktree as it is: the dispatcher removes it when it has no uncommitted changes, and the branch stays.
 
 ## Sofia: tickets
 
