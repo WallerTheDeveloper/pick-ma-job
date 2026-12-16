@@ -33,18 +33,18 @@ No secret is stored in the repo.
 ## One-time setup
 
 **Windows (PowerShell as administrator)**
-1. `wsl --install -d Ubuntu-24.04`, then reboot. Then `wsl -l -v` must show Ubuntu with VERSION 2.
+1. Run `wsl -l -v`. If it shows no Ubuntu on VERSION 2, run `wsl --install -d Ubuntu-24.04` and reboot. Below, `<distro>` is the Ubuntu name that `wsl -l -v` shows, for example `Ubuntu` or `Ubuntu-24.04`.
 2. Keep the PC awake while plugged in: `powercfg /change standby-timeout-ac 0` and `powercfg /hibernate off`.
 
 **Ubuntu (WSL)**
 3. Turn on systemd by putting `[boot]` and `systemd=true` in `/etc/wsl.conf`, then run `wsl --shutdown` in Windows and reopen Ubuntu.
-4. Create the team's user with `sudo adduser pmj`. Run every step below as `pmj` (`wsl -d Ubuntu-24.04 -u pmj`).
+4. Create the team's user with `sudo adduser pmj`. Run every step below as `pmj` (`wsl -d <distro> -u pmj`).
 5. Install the tools:
    - `sudo apt install -y git tmux python3 curl unzip`
-   - Bun: `curl -fsSL https://bun.sh/install | bash`
+   - Bun: `curl -fsSL https://bun.sh/install | bash`. Its installer adds Bun only to `~/.bashrc`, which a non-interactive shell skips. Also add `export BUN_INSTALL="$HOME/.bun"` and `export PATH="$BUN_INSTALL/bin:$PATH"` to `~/.profile`, because the launcher and the autostart task run in a login shell.
    - uv: `curl -LsSf https://astral.sh/uv/install.sh | sh`
    - Claude Code: `curl -fsSL https://claude.ai/install.sh | bash`
-   - Open a new shell, then check that `git --version`, `tmux -V`, `bun -v`, `uv --version` and `claude --version` all work.
+   - Check that all of them work in a login shell: `bash -lc 'git --version; tmux -V; bun -v; uv --version; claude --version'`.
 6. Clone the repo: `git clone https://github.com/WallerTheDeveloper/pick-ma-job.git ~/pmj/repo`. It is public, so no GitHub credentials are needed. Keep it that way: agents get no GitHub token in step 1.
 7. Run `cd ~/pmj/repo && claude` once. Sign in with the Claude Pro account, accept the folder trust prompt, then exit. Claude Code keys a worktree's trust on the main checkout, so this one prompt covers every agent's worktree.
 
@@ -61,7 +61,7 @@ No secret is stored in the repo.
 **Autostart after reboot**
 14. In Windows, create a logon task:
     ```
-    schtasks /create /tn "PMJ agents" /sc onlogon /rl limited /tr "wsl.exe -d Ubuntu-24.04 -u pmj -- bash -lc '~/pmj/repo/ops/agents/launch.sh start --hold'"
+    schtasks /create /tn "PMJ agents" /sc onlogon /rl limited /tr "wsl.exe -d <distro> -u pmj -- bash -lc '~/pmj/repo/ops/agents/launch.sh start --hold'"
     ```
     `--hold` keeps the `wsl.exe` process running, so WSL doesn't stop the distro once no terminal is open.
 
