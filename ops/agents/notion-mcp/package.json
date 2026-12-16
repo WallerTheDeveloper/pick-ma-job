@@ -1,0 +1,9 @@
+{
+  "name": "pmj-notion-mcp",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Pinned copy of Notion's MCP server for the agent team, run as the PMJ agents integration",
+  "dependencies": {
+    "@notionhq/notion-mcp-server": "2.6.2"
+  }
+}

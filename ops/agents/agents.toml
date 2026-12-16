@@ -14,6 +14,8 @@
 #   display  the name the agent uses in Telegram.
 #   skill    the BMAD skill that gives the agent its persona (.claude/skills/<skill>).
 #   role     one line: what the human asks this agent for.
+#   notion   optional, default false. true gives the agent the Notion tools, acting as the
+#            "PMJ agents" integration, once NOTION_TOKEN is in ~/.config/pmj-agents/.env.
 
 [[agent]]
 name = "lead"
@@ -50,18 +52,21 @@ name = "sofia"
 display = "Sofia"
 skill = "bmad-agent-po"
 role = "Product owner: writes and refines agent tickets."
+notion = true
 
 [[agent]]
 name = "amelia-1"
 display = "Amelia 1"
 skill = "bmad-agent-dev"
 role = "Developer: implements approved agent tickets."
+notion = true
 
 [[agent]]
 name = "amelia-2"
 display = "Amelia 2"
 skill = "bmad-agent-dev"
 role = "Developer: implements approved agent tickets."
+notion = true
 
 [[agent]]
 name = "murat"

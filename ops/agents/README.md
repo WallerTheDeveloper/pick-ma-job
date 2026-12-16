@@ -2,7 +2,7 @@
 
 Ten BMAD agents run on a Windows PC, inside WSL2. Each agent is its own Claude Code session in a tmux window, works in its own git worktree, and talks to its human through its own Telegram bot in a private chat. The human gives the work and approves anything outside the agents' allow list.
 
-This is step 1: the agents can chat, read and research. They have no GitHub or Notion access yet. The ticket workflow (Notion webhooks, dispatcher, GitHub guardrails) comes in step 2. The design is in the project's `knowledge/claude/tasks/agent-team/PLAN.md`.
+This is step 1: the agents can chat, read and research. They have no GitHub access, and Notion access only as described under "Notion" below. The ticket workflow (Notion webhooks, dispatcher, GitHub guardrails) comes in step 2. The design is in the project's `knowledge/claude/tasks/agent-team/PLAN.md`.
 
 | Agent | BMAD skill | Ask it for |
 |---|---|---|
@@ -26,7 +26,8 @@ The roster is `agents.toml`. Every agent follows `prompts/team-rules.md` and run
 | `~/pmj/agents/<name>` | The agent's git worktree, detached at `origin/master`. Each start moves it to the latest `origin/master` if it has no local changes. |
 | `~/.config/pmj-agents/telegram-user-id` | The human's numeric Telegram user ID: the only account the bots accept. |
 | `~/.config/pmj-agents/telegram/<name>/` | The agent's bot token (`.env`), allowlist (`access.json`) and `bot.pid`. Mode 700, and 600 for files. |
-| `~/.config/pmj-agents/run/` | Each agent's rendered rules and start script. |
+| `~/.config/pmj-agents/run/` | Each agent's rendered rules, start script and, for agents with Notion tools, MCP config. |
+| `~/.config/pmj-agents/.env` | Shared secrets, such as `NOTION_TOKEN`. Mode 600. |
 
 No secret is stored in the repo.
 
@@ -69,7 +70,7 @@ No secret is stored in the repo.
 
 | Command | Does |
 |---|---|
-| `launch.sh status` | One line per agent: tmux window, bot, token |
+| `launch.sh status` | One line per agent: tmux window, bot, token, Notion tools |
 | `launch.sh attach` | Opens the tmux session (detach with `Ctrl-b d`) |
 | `launch.sh restart <name>` | Restarts one agent |
 | `launch.sh stop` | Stops every agent |
@@ -82,6 +83,21 @@ Agents run in Claude Code's default permission mode (`--permission-mode default`
 **Add an agent:** add an entry to `agents.toml` (by PR), create a bot, then run `launch.sh setup`, `launch.sh set-token <name>` and `launch.sh start <name>`.
 
 **Rotate a token:** send `/revoke` to @BotFather, then run `launch.sh set-token <name>` and `launch.sh restart <name>`.
+
+## Notion
+
+Agents with `notion = true` in `agents.toml` (Sofia and both Amelias) get Notion's MCP server as the tools `mcp__notion__*`. It acts as the internal integration "PMJ agents", never as a person, so the dispatcher can tell agent edits from the human's. `notion-mcp/` pins the server version; `launch.sh setup` installs it, and `notion-mcp/run.sh` starts it with the token read from `~/.config/pmj-agents/.env`, so no Claude Code config file holds the token.
+
+One-time setup:
+1. At https://www.notion.so/profile/integrations, create an internal integration "PMJ agents" with read, update and insert content, read and insert comments, and user information without email addresses.
+2. On the Project Management page, open `•••` → Connections and add "PMJ agents". Share nothing else with it.
+3. In WSL as `pmj`, store the token at a hidden prompt:
+   ```
+   (umask 077; read -rsp 'Notion token: ' t; echo; printf 'NOTION_TOKEN=%s\n' "$t" >> ~/.config/pmj-agents/.env); chmod 600 ~/.config/pmj-agents/.env
+   ```
+4. `launch.sh setup`, then `launch.sh restart sofia amelia-1 amelia-2`. `launch.sh status` shows `on` in the NOTION column for them.
+
+Reading tickets runs without a prompt. Every change to Notion asks the human first. Deleting blocks, moving pages and changing the database's schema are denied outright in `claude/agent-settings.json`. Sofia's ticket store, which maps BMAD's tickets to the Tickets database, is `_bmad/custom/ticketing-store-config.toml`. Run `launch.sh setup` again after a pull that changes `notion-mcp/`.
 
 ## Cost (ESTIMATE)
 
