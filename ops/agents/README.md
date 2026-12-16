@@ -1,0 +1,88 @@
+# Agent team
+
+Ten BMAD agents run on Daniel's Windows PC, inside WSL2. Each agent is its own Claude Code session in a tmux window, works in its own git worktree, and talks to Daniel through its own Telegram bot in a private chat.
+
+This is step 1: the agents can chat, read and research. They have no GitHub or Notion access yet. The ticket workflow (Notion webhooks, dispatcher, GitHub guardrails) comes in step 2. The design is in the project's `knowledge/claude/tasks/agent-team/PLAN.md`.
+
+| Agent | BMAD skill | Ask it for |
+|---|---|---|
+| lead | `bmad` | questions about the team and BMAD, and which agent to ask |
+| mary | `bmad-agent-analyst` | market, domain and competitor research |
+| john | `bmad-agent-pm` | requirements and PRDs |
+| sally | `bmad-agent-ux-designer` | UX and visual design |
+| winston | `bmad-agent-architect` | architecture and design decisions |
+| sofia | `bmad-agent-po` | agent tickets |
+| amelia-1, amelia-2 | `bmad-agent-dev` | implementing approved tickets |
+| murat | `bmad-tea` | test strategy and test reviews |
+| smithy | `bmad-toolsmith` | new agents and skills for the team |
+
+The roster is `agents.toml`. Every agent follows `prompts/team-rules.md` and runs with the permission rules in `claude/agent-settings.json`.
+
+## Where things live (in WSL, user `pmj`)
+
+| Path | Contents |
+|---|---|
+| `~/pmj/repo` | Clone of this repo. The launcher runs from here. |
+| `~/pmj/agents/<name>` | The agent's git worktree, detached at `origin/master`. Each start moves it to the latest `origin/master` if it has no local changes. |
+| `~/.config/pmj-agents/telegram-user-id` | Daniel's numeric Telegram user ID. |
+| `~/.config/pmj-agents/telegram/<name>/` | The agent's bot token (`.env`), allowlist (`access.json`) and `bot.pid`. Mode 700, and 600 for files. |
+| `~/.config/pmj-agents/run/` | Each agent's rendered rules and start script. |
+
+No secret is stored in the repo.
+
+## One-time setup
+
+**Windows (PowerShell as administrator)**
+1. `wsl --install -d Ubuntu-24.04`, then reboot. Then `wsl -l -v` must show Ubuntu with VERSION 2.
+2. Keep the PC awake while plugged in: `powercfg /change standby-timeout-ac 0` and `powercfg /hibernate off`.
+
+**Ubuntu (WSL)**
+3. Turn on systemd by putting `[boot]` and `systemd=true` in `/etc/wsl.conf`, then run `wsl --shutdown` in Windows and reopen Ubuntu.
+4. Create the team's user with `sudo adduser pmj`. Run every step below as `pmj` (`wsl -d Ubuntu-24.04 -u pmj`).
+5. Install the tools:
+   - `sudo apt install -y git tmux python3 curl unzip`
+   - Bun: `curl -fsSL https://bun.sh/install | bash`
+   - uv: `curl -LsSf https://astral.sh/uv/install.sh | sh`
+   - Claude Code: `curl -fsSL https://claude.ai/install.sh | bash`
+   - Open a new shell, then check that `git --version`, `tmux -V`, `bun -v`, `uv --version` and `claude --version` all work.
+6. Clone the repo: `git clone https://github.com/WallerTheDeveloper/pick-ma-job.git ~/pmj/repo`. It is public, so no GitHub credentials are needed. Keep it that way: agents get no GitHub token in step 1.
+7. Run `cd ~/pmj/repo && claude` once. Sign in with the Claude Pro account, accept the folder trust prompt, then exit. Claude Code keys a worktree's trust on the main checkout, so this one prompt covers every agent's worktree.
+
+**Telegram**
+8. Get your numeric user ID from @userinfobot.
+9. Create one bot per agent with @BotFather (`/newbot`), for example "PMJ Sofia". Keep the tokens private.
+
+**Launcher**
+10. `~/pmj/repo/ops/agents/launch.sh setup`. It asks for your Telegram user ID, installs the Telegram channel plugin and creates the worktrees.
+11. For each agent, run `launch.sh set-token <name>` and paste its token. Input is hidden. This also writes an allowlist with only your user ID, so no pairing step is needed.
+12. In Telegram, open each bot and press **Start** once. A bot can't send the first message to someone who never started it.
+13. `launch.sh start`. Each agent sends you `<Name> online.` in its own chat. `launch.sh status` shows each window and whether its bot is connected.
+
+**Autostart after reboot**
+14. In Windows, create a logon task:
+    ```
+    schtasks /create /tn "PMJ agents" /sc onlogon /rl limited /tr "wsl.exe -d Ubuntu-24.04 -u pmj -- bash -lc '~/pmj/repo/ops/agents/launch.sh start --hold'"
+    ```
+    `--hold` keeps the `wsl.exe` process running, so WSL doesn't stop the distro once no terminal is open.
+
+## Daily use
+
+| Command | Does |
+|---|---|
+| `launch.sh status` | One line per agent: tmux window, bot, token |
+| `launch.sh attach` | Opens the tmux session (detach with `Ctrl-b d`) |
+| `launch.sh restart <name>` | Restarts one agent |
+| `launch.sh stop` | Stops every agent |
+| `launch.sh start` | Starts every agent that isn't running |
+
+Permission prompts are sent to that agent's Telegram chat as well, so you can approve or deny them from your phone.
+
+**Update to the latest `master`:** run `git -C ~/pmj/repo pull --ff-only`, then `launch.sh restart`.
+
+**Add an agent:** add an entry to `agents.toml` (by PR), create a bot, then run `launch.sh setup`, `launch.sh set-token <name>` and `launch.sh start <name>`.
+
+**Rotate a token:** send `/revoke` to @BotFather, then run `launch.sh set-token <name>` and `launch.sh restart <name>`.
+
+## Cost (ESTIMATE)
+
+There are no new subscriptions: Telegram bots, BMAD and tmux are free, and the agents use the Claude Pro plan that's already paid. Idle sessions use no Claude usage. Every start costs each agent one short turn (loading its skill and sending one message), so 10 turns per full start, all from Pro's shared limits.

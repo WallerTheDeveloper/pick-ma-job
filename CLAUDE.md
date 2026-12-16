@@ -125,6 +125,18 @@ Magic link only (no passwords):
 
 `configs/settings.json` controls which model is used and the score threshold that gates Pass 2.
 
+## Agent team
+
+BMAD agents run in WSL on the owner's PC, one Claude Code session and one Telegram bot per agent. Setup and design: `ops/agents/README.md`.
+
+```bash
+ops/agents/launch.sh setup            # tools check, Telegram user id, plugin, worktrees
+ops/agents/launch.sh set-token <name> # store an agent's bot token
+ops/agents/launch.sh start|stop|restart [name...]
+ops/agents/launch.sh status
+pytest ops/agents/tests               # roster and launcher tests (need tmux)
+```
+
 ## Code Conventions
 
 - `async/await` for all I/O — use `anthropic.AsyncAnthropic`, never the sync client
