@@ -128,6 +128,7 @@ Magic link only (no passwords):
 ## Agent team
 
 BMAD agents run in WSL on a host PC, one Claude Code session and one Telegram bot per agent. Setup and design: `ops/agents/README.md`.
+Workflow agents follow `.claude/skills/pmj-ticket-workflow`.
 
 ```bash
 ops/agents/launch.sh setup            # tools check, Telegram user id, plugin, worktrees

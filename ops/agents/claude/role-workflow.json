@@ -1,0 +1,43 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(git status*)",
+      "Bash(git diff*)",
+      "Bash(git log*)",
+      "Bash(git show*)",
+      "Bash(git branch --show-current)",
+      "Bash(git add *)",
+      "Bash(git restore *)",
+      "Bash(git commit *)",
+      "Bash(git fetch*)",
+      "Bash(git push)",
+      "Bash(git push origin HEAD)",
+      "Bash(git push -u origin HEAD)",
+      "Bash(git merge origin/release/*)",
+      "Bash(git merge --no-edit origin/release/*)",
+      "Bash(git switch -c agent/plan-*)",
+      "Bash(gh pr create *)",
+      "Bash(gh pr view*)",
+      "Bash(gh pr comment *)",
+      "Bash(gh pr diff*)",
+      "Bash(gh pr checks*)",
+      "Bash(gh api repos/*/pulls/*/comments)",
+      "Bash(gh api repos/*/pulls/*/reviews)",
+      "Bash(pytest*)",
+      "Bash(python -m pytest*)",
+      "Bash(python3 -m pytest*)",
+      "Bash(uv run pytest*)",
+      "Bash(npm test*)",
+      "Bash(npm run *)",
+      "Bash(npm ci)",
+      "Bash(bun test*)",
+      "Bash(bun run *)",
+      "mcp__notion__API-patch-page",
+      "mcp__notion__API-post-page",
+      "mcp__notion__API-update-page-markdown",
+      "mcp__notion__API-create-a-comment",
+      "mcp__notion__API-patch-block-children",
+      "mcp__notion__API-update-a-block"
+    ]
+  }
+}

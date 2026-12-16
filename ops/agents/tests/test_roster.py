@@ -11,6 +11,7 @@ import pytest
 AGENTS_DIR = Path(__file__).resolve().parents[1]
 ROSTER_FILE = AGENTS_DIR / "agents.toml"
 TEMPLATE_FILE = AGENTS_DIR / "prompts" / "team-rules.md"
+CLAUDE_DIR = AGENTS_DIR / "claude"
 
 _spec = importlib.util.spec_from_file_location("pmj_roster", AGENTS_DIR / "lib" / "roster.py")
 assert _spec is not None and _spec.loader is not None
@@ -79,37 +80,54 @@ def test_tab_in_value_is_refused(tmp_path: Path) -> None:
         roster.load_roster(write(tmp_path, text))
 
 
-def test_render_fills_every_placeholder() -> None:
-    agents = roster.load_roster(ROSTER_FILE)
-    sofia = roster.find_agent(agents, "sofia")
-    text = roster.render(
-        TEMPLATE_FILE.read_text(encoding="utf-8"), sofia, "412587349", "/home/pmj/pmj/agents/sofia/"
-    )
+def render_cli(name: str, capsys: pytest.CaptureFixture[str]) -> str:
+    assert roster.main([
+        "render", str(ROSTER_FILE), name, str(TEMPLATE_FILE), "--chat-id", "412587349",
+        "--project-root", f"/home/pmj/pmj/agents/{name}/", "--slot-dir", f"/home/pmj/pmj/slots/{name}",
+    ]) == 0
+    return capsys.readouterr().out
+
+
+def test_render_fills_every_placeholder(capsys: pytest.CaptureFixture[str]) -> None:
+    text = render_cli("sofia", capsys)
     assert "{{" not in text
     assert "You are Sofia" in text
     assert "`bmad-agent-po`" in text
     assert "chat_id `412587349`" in text
     assert "`{project-root}` is `/home/pmj/pmj/agents/sofia`" in text
     assert "/home/pmj/pmj/agents/sofia/.claude/skills/bmad-agent-po" in text
+    # Sofia is a workflow agent: she gets the workflow rules with her slot.
+    assert "load the `pmj-ticket-workflow` skill" in text
+    assert "under `/home/pmj/pmj/slots/sofia`" in text
+    assert "You have no GitHub access" not in text
+
+
+def test_render_gives_other_agents_the_readonly_rules(capsys: pytest.CaptureFixture[str]) -> None:
+    text = render_cli("mary", capsys)
+    assert "{{" not in text
+    assert "You have no GitHub access" in text
+    assert "pmj-ticket-workflow" not in text
 
 
 def test_render_refuses_a_non_numeric_chat_id() -> None:
     agent = roster.Agent(name="a", display="A", skill="s", role="r")
     with pytest.raises(roster.RosterError, match="numeric"):
-        roster.render("{{chat_id}}", agent, "12; rm -rf /", "/x")
+        roster.render("{{chat_id}}", agent, "12; rm -rf /", "/x", "/y")
 
 
 def test_render_refuses_unknown_placeholders() -> None:
     agent = roster.Agent(name="a", display="A", skill="s", role="r")
     with pytest.raises(roster.RosterError, match="unknown placeholders"):
-        roster.render("{{nope}}", agent, "1", "/x")
+        roster.render("{{nope}}", agent, "1", "/x", "/y")
 
 
-@pytest.mark.parametrize("root", ["relative/path", "/a\nb", '/a"b', "/a$b"])
-def test_render_refuses_a_bad_project_root(root: str) -> None:
+@pytest.mark.parametrize("root", ["relative/path", "/a\nb", '/a"b', "/a$b", "/a/*", "/a(b)"])
+def test_render_refuses_a_bad_project_root_or_slot(root: str) -> None:
     agent = roster.Agent(name="a", display="A", skill="s", role="r")
     with pytest.raises(roster.RosterError, match="project root"):
-        roster.render("{{project_root}}", agent, "1", root)
+        roster.render("{{project_root}}", agent, "1", root, "/y")
+    with pytest.raises(roster.RosterError, match="slot dir"):
+        roster.render("{{slot_dir}}", agent, "1", "/x", root)
 
 
 def test_check_skills_names_missing_skills(tmp_path: Path) -> None:
@@ -128,5 +146,68 @@ def test_list_output_is_tab_separated(capsys: pytest.CaptureFixture[str]) -> Non
     lines = capsys.readouterr().out.splitlines()
     assert len(lines) == 10
     assert lines[0].split("\t")[:3] == ["lead", "Lead", "bmad"]
-    assert lines[0].split("\t")[4] == "no"
+    assert lines[0].split("\t")[4:] == ["no", "no"]
     assert [line.split("\t")[4] for line in lines].count("yes") == 3
+    assert [line.split("\t")[0] for line in lines if line.endswith("\tyes")] == ["sofia", "amelia-1", "amelia-2"]
+
+
+def test_repo_plans_map_landing_to_its_release_branch(capsys: pytest.CaptureFixture[str]) -> None:
+    assert roster.load_plans(ROSTER_FILE) == {"v2.0.0-landing": "release/v2.0.0"}
+    assert roster.main(["plans", str(ROSTER_FILE)]) == 0
+    assert capsys.readouterr().out == "v2.0.0-landing\trelease/v2.0.0\n"
+
+
+@pytest.mark.parametrize(
+    "table, message",
+    [
+        ('[plans]\n"v2" = "master"\n', "branch must be release/<name>"),
+        ('[plans]\n"v2" = "versions/v2"\n', "branch must be release/<name>"),
+        ('[plans]\n"v2" = 3\n', "branch must be release/<name>"),
+        ('[plans]\n"bad plan" = "release/x"\n', "plan name"),
+        ('plans = "x"\n', "must be a table"),
+    ],
+)
+def test_bad_plans_are_refused(tmp_path: Path, table: str, message: str) -> None:
+    with pytest.raises(roster.RosterError, match=message):
+        roster.load_plans(write(tmp_path, table))
+
+
+def settings_for(name: str) -> dict:
+    agent = roster.find_agent(roster.load_roster(ROSTER_FILE), name)
+    return roster.merged_settings(
+        CLAUDE_DIR, agent, f"/home/pmj/pmj/agents/{name}", f"/home/pmj/pmj/slots/{name}"
+    )["permissions"]
+
+
+def test_workflow_agents_may_push_and_edit_only_their_own_folders() -> None:
+    perms = settings_for("amelia-1")
+    assert perms["defaultMode"] == "default"
+    assert "Bash(git push -u origin HEAD)" in perms["allow"]
+    assert "Bash(gh pr create *)" in perms["allow"]
+    assert "mcp__notion__API-patch-page" in perms["allow"]
+    assert "Edit(//home/pmj/pmj/agents/amelia-1/**)" in perms["allow"]
+    assert "Edit(//home/pmj/pmj/slots/amelia-1/**)" in perms["allow"]
+    for rule in ("Bash(git push --force*)", "Bash(gh pr merge*)", "Bash(git checkout*)",
+                 "Read(~/.config/pmj-agents/**)", "mcp__notion__API-delete-a-block"):
+        assert rule in perms["deny"]
+    # Nothing that would block the workflow itself is denied.
+    for rule in ("Bash(git push*)", "Bash(gh *)", "Bash(git merge*)", "Bash(git switch*)"):
+        assert rule not in perms["deny"]
+
+
+def test_other_agents_keep_the_step_1_rules() -> None:
+    perms = settings_for("john")
+    for rule in ("Bash(git push*)", "Bash(gh *)", "Bash(git merge*)", "Bash(git switch*)", "Bash(git reset*)"):
+        assert rule in perms["deny"]
+    assert not [rule for rule in perms["allow"] if rule.startswith("Edit(")]
+    assert "Bash(git push -u origin HEAD)" not in perms["allow"]
+    assert "mcp__notion__API-patch-page" not in perms["allow"]
+
+
+def test_settings_files_are_valid_json_with_known_keys() -> None:
+    import json
+
+    for name in ("agent-settings.json", "role-readonly.json", "role-workflow.json"):
+        data = json.loads((CLAUDE_DIR / name).read_text(encoding="utf-8"))
+        assert set(data) == {"permissions"}
+        assert set(data["permissions"]) <= {"defaultMode", "allow", "deny"}

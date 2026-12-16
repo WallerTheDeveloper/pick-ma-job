@@ -11,13 +11,14 @@
 #   launch.sh status                          one line per agent
 #   launch.sh attach                          open the tmux session
 #
-# Paths can be changed with PMJ_REPO, PMJ_AGENTS_DIR, PMJ_CONFIG_DIR, PMJ_ROSTER,
-# PMJ_TMUX_SESSION and PMJ_AGENTS_REF (the commit agents' worktrees check out).
+# Paths can be changed with PMJ_REPO, PMJ_AGENTS_DIR, PMJ_SLOTS_DIR, PMJ_CONFIG_DIR,
+# PMJ_ROSTER, PMJ_TMUX_SESSION and PMJ_AGENTS_REF (the commit agents' worktrees check out).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="${PMJ_REPO:-$HOME/pmj/repo}"
 AGENTS_DIR="${PMJ_AGENTS_DIR:-$HOME/pmj/agents}"
+SLOTS_DIR="${PMJ_SLOTS_DIR:-$HOME/pmj/slots}"
 CONFIG_DIR="${PMJ_CONFIG_DIR:-$HOME/.config/pmj-agents}"
 ROSTER="${PMJ_ROSTER:-$SCRIPT_DIR/agents.toml}"
 SESSION="${PMJ_TMUX_SESSION:-pmj-agents}"
@@ -30,7 +31,8 @@ RUN_DIR="$CONFIG_DIR/run"
 USER_ID_FILE="$CONFIG_DIR/telegram-user-id"
 ROSTER_PY="$SCRIPT_DIR/lib/roster.py"
 RULES_TEMPLATE="$SCRIPT_DIR/prompts/team-rules.md"
-SETTINGS_FILE="$SCRIPT_DIR/claude/agent-settings.json"
+CLAUDE_DIR="$SCRIPT_DIR/claude"
+HOOKS_DIR="$SCRIPT_DIR/hooks"
 ENV_FILE="$CONFIG_DIR/.env"
 NOTION_DIR="$SCRIPT_DIR/notion-mcp"
 NOTION_SERVER="$NOTION_DIR/node_modules/@notionhq/notion-mcp-server/bin/cli.mjs"
@@ -46,7 +48,7 @@ need() {
   done
 }
 
-# Roster lines: name<TAB>display<TAB>skill<TAB>role<TAB>notion (yes|no)
+# Roster lines: name<TAB>display<TAB>skill<TAB>role<TAB>notion<TAB>github (yes|no)
 roster_lines() { python3 "$ROSTER_PY" list "$ROSTER"; }
 
 roster_line() {
@@ -118,7 +120,7 @@ has_notion_token() { grep -q '^NOTION_TOKEN=.' "$ENV_FILE" 2>/dev/null; }
 notion_state() {
   local line notion
   line="$(roster_line "$1")"
-  IFS=$'\t' read -r _ _ _ _ notion <<<"$line"
+  IFS=$'\t' read -r _ _ _ _ notion _ <<<"$line"
   if [[ "$notion" != "yes" ]]; then
     printf -- '-'
   elif has_notion_token && [[ -f "$NOTION_SERVER" ]]; then
@@ -145,8 +147,14 @@ ensure_worktree() {
     say "$name: created worktree $wt at $REF"
     return
   fi
+  local branch
+  branch="$(git -C "$wt" symbolic-ref --quiet --short HEAD 2>/dev/null || true)"
   if [[ -n "$(git -C "$wt" status --porcelain)" ]]; then
     say "$name: worktree has local changes, left at $(git -C "$wt" rev-parse --short HEAD)"
+  elif [[ -n "$branch" ]] && git -C "$wt" rev-parse --quiet --verify "refs/remotes/origin/$branch" >/dev/null; then
+    # A workflow agent's own branch (such as Sofia's agent/plan-<slug>) stays until it is
+    # deleted on GitHub, for example after its PR is merged.
+    say "$name: worktree stays on its branch $branch"
   else
     git -C "$wt" checkout --quiet --detach "$REF"
   fi
@@ -187,6 +195,9 @@ cmd_setup() {
     claude plugin install "$PLUGIN"
   fi
 
+  # Every agent worktree shares this clone's config, so the hook runs in all of them.
+  git -C "$REPO" config core.hooksPath "$HOOKS_DIR"
+
   git -C "$REPO" fetch --prune --quiet origin
   local name
   resolve_targets
@@ -218,10 +229,10 @@ cmd_set_token() {
 }
 
 start_one() {
-  local name="$1" skill line wt dir rules script state mcp
-  local -a mcp_args=() claude_cmd=()
+  local name="$1" skill github line wt dir rules settings slot script state mcp
+  local -a extra_args=() claude_cmd=()
   line="$(roster_line "$name")"
-  IFS=$'\t' read -r name _ skill _ _ <<<"$line"
+  IFS=$'\t' read -r name _ skill _ _ github <<<"$line"
 
   state="$(window_state "$name")"
   if [[ "$state" == "running" ]]; then
@@ -243,24 +254,35 @@ start_one() {
     return
   fi
 
+  slot="$SLOTS_DIR/$name"
   rules="$RUN_DIR/$name.rules.md"
   python3 "$ROSTER_PY" render "$ROSTER" "$name" "$RULES_TEMPLATE" \
-    --chat-id "$(telegram_user_id)" --project-root "$wt" >"$rules"
+    --chat-id "$(telegram_user_id)" --project-root "$wt" --slot-dir "$slot" >"$rules"
+  settings="$RUN_DIR/$name.settings.json"
+  (umask 077 && python3 "$ROSTER_PY" settings "$ROSTER" "$name" --claude-dir "$CLAUDE_DIR" \
+    --project-root "$wt" --slot-dir "$slot" >"$settings")
+
+  if [[ "$github" == "yes" ]]; then
+    # The dispatcher creates this agent's ticket worktrees here.
+    mkdir -p "$slot"
+    chmod 700 "$slot"
+    extra_args+=(--add-dir "$slot")
+  fi
 
   case "$(notion_state "$name")" in
     on)
       mcp="$RUN_DIR/$name.mcp.json"
       write_notion_mcp_config "$mcp"
-      mcp_args=(--mcp-config "$mcp")
+      extra_args+=(--mcp-config "$mcp")
       ;;
     off) say "$name: starting without Notion tools (needs NOTION_TOKEN in $ENV_FILE and launch.sh setup)" ;;
   esac
 
   # Default mode: anything outside the allow list asks the human (relayed to Telegram),
-  # whatever default the account or user settings set. --mcp-config takes several values,
-  # so a flag must follow it.
+  # whatever default the account or user settings set. --add-dir and --mcp-config take
+  # several values, so a flag must follow them.
   claude_cmd=(claude --name "pmj-$name" --permission-mode default --channels "$CHANNEL"
-    --settings "$SETTINGS_FILE" "${mcp_args[@]}" --append-system-prompt-file "$rules" "$START_PROMPT")
+    --settings "$settings" "${extra_args[@]}" --append-system-prompt-file "$rules" "$START_PROMPT")
   script="$RUN_DIR/$name.sh"
   {
     printf '#!/usr/bin/env bash\n'

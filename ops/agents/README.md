@@ -2,7 +2,7 @@
 
 Ten BMAD agents run on a Windows PC, inside WSL2. Each agent is its own Claude Code session in a tmux window, works in its own git worktree, and talks to its human through its own Telegram bot in a private chat. The human gives the work and approves anything outside the agents' allow list.
 
-This is step 1: the agents can chat, read and research. They have no GitHub access, and Notion access only as described under "Notion" below. The ticket workflow (Notion webhooks, dispatcher, GitHub guardrails) comes in step 2. The design is in the project's `knowledge/claude/tasks/agent-team/PLAN.md`.
+Step 1, in place: the agents chat, read and research. Step 2 adds the ticket workflow, see "Workflow agents" below. The dispatcher that polls Notion and GitHub and starts the work isn't built yet. The design is in the project's `knowledge/claude/tasks/agent-team/PLAN.md`.
 
 | Agent | BMAD skill | Ask it for |
 |---|---|---|
@@ -16,7 +16,7 @@ This is step 1: the agents can chat, read and research. They have no GitHub acce
 | murat | `bmad-tea` | test strategy and test reviews |
 | smithy | `bmad-toolsmith` | new agents and skills for the team |
 
-The roster is `agents.toml`. Every agent follows `prompts/team-rules.md` and runs with the permission rules in `claude/agent-settings.json`.
+The roster is `agents.toml`. Every agent follows `prompts/team-rules.md`, with `prompts/rules-workflow.md` or `prompts/rules-readonly.md` for its role. Its permission rules are `claude/agent-settings.json` plus `claude/role-workflow.json` or `claude/role-readonly.json`, merged into one file at each start.
 
 `channel/` holds the pmj-events channel for step 2, which brings ticket events into a session and lets agents message each other. The launcher doesn't load it yet. See `channel/README.md`.
 
@@ -25,10 +25,11 @@ The roster is `agents.toml`. Every agent follows `prompts/team-rules.md` and run
 | Path | Contents |
 |---|---|
 | `~/pmj/repo` | Clone of this repo. The launcher runs from here. |
-| `~/pmj/agents/<name>` | The agent's git worktree, detached at `origin/master`. Each start moves it to the latest `origin/master` if it has no local changes. |
+| `~/pmj/agents/<name>` | The agent's git worktree, detached at `origin/master`. Each start moves it to the latest `origin/master` if it has no local changes and isn't on a branch that still exists on GitHub. |
+| `~/pmj/slots/<name>` | Workflow agents only: the dispatcher's ticket worktrees for that agent, one per ticket. |
 | `~/.config/pmj-agents/telegram-user-id` | The human's numeric Telegram user ID: the only account the bots accept. |
 | `~/.config/pmj-agents/telegram/<name>/` | The agent's bot token (`.env`), allowlist (`access.json`) and `bot.pid`. Mode 700, and 600 for files. |
-| `~/.config/pmj-agents/run/` | Each agent's rendered rules, start script and, for agents with Notion tools, MCP config. |
+| `~/.config/pmj-agents/run/` | Each agent's rendered rules, merged settings, start script and, for agents with Notion tools, MCP config. |
 | `~/.config/pmj-agents/.env` | Shared secrets, such as `NOTION_TOKEN`. Mode 600. |
 
 No secret is stored in the repo.
@@ -88,6 +89,15 @@ The same settings deny every agent its file tools on `~/.config/pmj-agents/`, wh
 
 **Rotate a token:** send `/revoke` to @BotFather, then run `launch.sh set-token <name>` and `launch.sh restart <name>`.
 
+## Workflow agents
+
+Agents with `github = true` in `agents.toml` (Sofia and both Amelias) follow `.claude/skills/pmj-ticket-workflow`. Without asking, they may commit, push their own `agent/pmj-<n>-<slug>` or `agent/plan-<slug>` branch, open that branch's PR into the plan's release branch, run tests, and update their own Notion tickets. They never merge a PR and never push to `master`, `versions/*` or `release/*`. Every other agent keeps the step 1 rules: no push, no `gh`, no branch changes.
+
+- **Release branches.** `[plans]` in `agents.toml` maps each Notion Plan to the release branch its PRs target, such as `v2.0.0-landing` to `release/v2.0.0`. The human creates each release branch on GitHub before approving the plan's first ticket, and merges it into `master`.
+- **Pre-push hook.** `launch.sh setup` sets `core.hooksPath` of `~/pmj/repo` to `hooks/`, so every agent worktree runs `hooks/pre-push`. It refuses a push unless the current branch is `agent/pmj-<n>-<slug>` or `agent/plan-<slug>` and the push goes to that same branch without deleting or rewriting it. GitHub's rulesets (T03) enforce the same on the server.
+- **Slots.** Each workflow agent also gets `~/pmj/slots/<name>` as a working directory (`--add-dir`), where the dispatcher puts its ticket worktrees.
+- **Sofia's plan branch** stays checked out across restarts while it exists on GitHub. Delete it on GitHub after its PR is merged, and her next start returns her worktree to `master`.
+
 ## Notion
 
 Agents with `notion = true` in `agents.toml` (Sofia and both Amelias) get Notion's MCP server as the tools `mcp__notion__*`. It acts as the internal integration "PMJ agents", never as a person, so the dispatcher can tell agent edits from the human's. `notion-mcp/` pins the server version; `launch.sh setup` installs it, and `notion-mcp/run.sh` starts it with the token read from `~/.config/pmj-agents/.env`, so no Claude Code config file holds the token.
@@ -101,7 +111,7 @@ One-time setup:
    ```
 4. `launch.sh setup`, then `launch.sh restart sofia amelia-1 amelia-2`. `launch.sh status` shows `on` in the NOTION column for them.
 
-Reading tickets runs without a prompt. Every change to Notion asks the human first. Deleting blocks, moving pages and changing the database's schema are denied outright in `claude/agent-settings.json`. Sofia's ticket store, which maps BMAD's tickets to the Tickets database, is `_bmad/custom/ticketing-store-config.toml`. Run `launch.sh setup` again after a pull that changes `notion-mcp/`.
+Reading tickets runs without a prompt. Workflow agents also update tickets and comments without a prompt, as `pmj-ticket-workflow` allows; for any other agent with the Notion tools, every change asks the human first. Deleting blocks, moving pages and changing the database's schema are denied outright in `claude/agent-settings.json`. Sofia's ticket store, which maps BMAD's tickets to the Tickets database, is `_bmad/custom/ticketing-store-config.toml`. Run `launch.sh setup` again after a pull that changes `notion-mcp/`.
 
 ## Cost (ESTIMATE)
 

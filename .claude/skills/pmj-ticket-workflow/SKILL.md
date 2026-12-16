@@ -40,7 +40,7 @@ A ticket is complete when every property except PR link is set and all three sec
 
 ## Events
 
-Events arrive as `<channel source="pmj-events" type="…" ticket="PMJ-<n>" …>`. The dispatcher sends them only for changes your human made, on Agent tickets, and has already checked Depends on and Touches.
+Events arrive as `<channel source="pmj-events" type="…" ticket="PMJ-<n>" …>`. The dispatcher checks Notion and GitHub every 60 seconds and sends events only for changes your human made, on Agent tickets. Before `ticket_approved` it has already checked Depends on and Touches.
 
 | type | Goes to | Attributes |
 |---|---|---|
@@ -51,7 +51,7 @@ Events arrive as `<channel source="pmj-events" type="…" ticket="PMJ-<n>" …>`
 | `pr_merged` | the Amelia who owns the ticket | ticket, page, pr |
 | `agent_message` | the named agent | from |
 
-`page` is the ticket's Notion page id. `branch` is the ticket branch, `agent/pmj-<n>-<slug>`, which the dispatcher created from `base`, the plan's release branch, in the git worktree at `worktree`. An event whose attributes are missing or don't match the ticket: tell your human and do nothing else.
+`page` is the ticket's Notion page id. `branch` is the ticket branch, `agent/pmj-<n>-<slug>`, which the dispatcher created from `base`, the plan's release branch from `[plans]` in `ops/agents/agents.toml`, in the git worktree at `worktree`. An event whose attributes are missing or don't match the ticket: tell your human and do nothing else.
 
 ## Amelia: implement an Approved ticket (`ticket_approved`)
 
@@ -75,7 +75,8 @@ Events arrive as `<channel source="pmj-events" type="…" ticket="PMJ-<n>" …>`
 
 - Write and publish tickets with your own skill and its Notion store (`_bmad/custom/ticketing-store-config.toml`). Publish a ticket only when it is complete; it goes to Notion as Ready For Review with Origin = Agent.
 - **`changes_requested`:** read your human's comments on the page (`API-retrieve-a-comment` with the page id), revise the ticket in the repo tree and in Notion, answer each comment with `API-create-a-comment`, and set Ready For Review again. Ask in Telegram when a comment is unclear.
-- Plan files under `_bmad-output/` go on your own branch `agent/plan-<slug>`, created once with `git switch -c agent/plan-<slug>`, and one PR per plan into the plan's release branch.
+- Plan files under `_bmad-output/` go on your own branch `agent/plan-<slug>`, one per plan. Create it once, from the plan's release branch: `git fetch origin`, then `git switch -c agent/plan-<slug> origin/<release branch>`. This is the only branch command you may run. Commit there, push with `git push -u origin HEAD`, and open one PR into the plan's release branch. Your folder stays on that branch until the branch is deleted on GitHub.
+- Each plan's release branch is in `ops/agents/agents.toml` under `[plans]`. A plan that isn't listed there has no release branch yet: ask your human to add it before you publish its tickets.
 
 ## Everyone
 

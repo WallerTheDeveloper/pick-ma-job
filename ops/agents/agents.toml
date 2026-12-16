@@ -16,6 +16,12 @@
 #   role     one line: what the human asks this agent for.
 #   notion   optional, default false. true gives the agent the Notion tools, acting as the
 #            "PMJ agents" integration, once NOTION_TOKEN is in ~/.config/pmj-agents/.env.
+#   github   optional, default false. true makes the agent a workflow agent: it follows
+#            the pmj-ticket-workflow skill, and may commit, push its own agent/* branch and
+#            open PRs (claude/role-workflow.json). Others get claude/role-readonly.json.
+#
+# [plans] maps each Notion "Plan" to the release branch its PRs target. Agents never
+# open PRs into master; the human creates the release branch and merges it into master.
 
 [[agent]]
 name = "lead"
@@ -53,6 +59,7 @@ display = "Sofia"
 skill = "bmad-agent-po"
 role = "Product owner: writes and refines agent tickets."
 notion = true
+github = true
 
 [[agent]]
 name = "amelia-1"
@@ -60,6 +67,7 @@ display = "Amelia 1"
 skill = "bmad-agent-dev"
 role = "Developer: implements approved agent tickets."
 notion = true
+github = true
 
 [[agent]]
 name = "amelia-2"
@@ -67,6 +75,7 @@ display = "Amelia 2"
 skill = "bmad-agent-dev"
 role = "Developer: implements approved agent tickets."
 notion = true
+github = true
 
 [[agent]]
 name = "murat"
@@ -79,3 +88,6 @@ name = "smithy"
 display = "Smithy"
 skill = "bmad-toolsmith"
 role = "Toolsmith: builds new agents and skills for the team."
+
+[plans]
+"v2.0.0-landing" = "release/v2.0.0"

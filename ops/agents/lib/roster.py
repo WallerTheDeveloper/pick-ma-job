@@ -2,12 +2,20 @@
 
 Commands:
   list <roster> [--skills-dir DIR]
-      One line per agent: name, display, skill, role and notion ("yes" or "no"),
-      separated by tabs.
+      One line per agent: name, display, skill, role, notion and github
+      ("yes" or "no"), separated by tabs.
       With --skills-dir, fail if an agent's skill folder is missing there.
-  render <roster> <name> <template> --chat-id ID --project-root DIR
-      Print the template with {{name}}, {{display}}, {{skill}}, {{role}},
-      {{chat_id}} and {{project_root}} filled in for that agent.
+  plans <roster>
+      One line per plan: plan name and its release branch, separated by a tab.
+  render <roster> <name> <template> --chat-id ID --project-root DIR --slot-dir DIR
+      Print the template with {{rules}} replaced by rules-workflow.md (github
+      agents) or rules-readonly.md (the others) from the template's folder, then
+      {{name}}, {{display}}, {{skill}}, {{role}}, {{chat_id}}, {{project_root}}
+      and {{slot_dir}} filled in for that agent.
+  settings <roster> <name> --claude-dir DIR --project-root DIR --slot-dir DIR
+      Print the agent's Claude Code settings: agent-settings.json merged with
+      role-workflow.json (github agents, plus Edit in their folder and slot) or
+      role-readonly.json, all from --claude-dir.
 
 Exits 1 with a message on stderr when the roster is invalid.
 """
@@ -15,6 +23,7 @@ Exits 1 with a message on stderr when the roster is invalid.
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import sys
 import tomllib
@@ -24,7 +33,9 @@ from pathlib import Path
 NAME_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
 CHAT_ID_PATTERN = re.compile(r"^[0-9]{1,20}$")
 FIELDS = ("name", "display", "skill", "role")
-OPTIONAL_FIELDS = ("notion",)
+FLAGS = ("notion", "github")
+PLAN_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+RELEASE_PATTERN = re.compile(r"^release/[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
 
 class RosterError(Exception):
@@ -38,6 +49,7 @@ class Agent:
     skill: str
     role: str
     notion: bool = False
+    github: bool = False
 
 
 def load_roster(path: Path) -> list[Agent]:
@@ -64,12 +76,15 @@ def load_roster(path: Path) -> list[Agent]:
             if "\t" in value or "\n" in value or "\r" in value:
                 raise RosterError(f"agent #{index}: '{field}' must not contain tabs or line breaks")
             values[field] = value.strip()
-        unknown = set(entry) - set(FIELDS) - set(OPTIONAL_FIELDS)
+        unknown = set(entry) - set(FIELDS) - set(FLAGS)
         if unknown:
             raise RosterError(f"agent #{index}: unknown keys {sorted(unknown)}")
-        notion = entry.get("notion", False)
-        if not isinstance(notion, bool):
-            raise RosterError(f"agent #{index}: 'notion' must be true or false")
+        flags: dict[str, bool] = {}
+        for flag in FLAGS:
+            value = entry.get(flag, False)
+            if not isinstance(value, bool):
+                raise RosterError(f"agent #{index}: '{flag}' must be true or false")
+            flags[flag] = value
         if not NAME_PATTERN.match(values["name"]):
             raise RosterError(
                 f"agent #{index}: name '{values['name']}' must be lowercase letters, digits and '-'"
@@ -79,8 +94,25 @@ def load_roster(path: Path) -> list[Agent]:
         if values["name"] in seen:
             raise RosterError(f"agent name '{values['name']}' appears twice")
         seen.add(values["name"])
-        agents.append(Agent(**values, notion=notion))
+        agents.append(Agent(**values, **flags))
     return agents
+
+
+def load_plans(path: Path) -> dict[str, str]:
+    """The [plans] table: plan name -> release branch. Raises RosterError on any problem."""
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError) as exc:
+        raise RosterError(f"cannot read roster {path}: {exc}") from exc
+    plans = data.get("plans", {})
+    if not isinstance(plans, dict):
+        raise RosterError("[plans] must be a table of plan name = release branch")
+    for plan, branch in plans.items():
+        if not PLAN_PATTERN.match(plan):
+            raise RosterError(f"plan name '{plan}' must be letters, digits, '.', '_' and '-'")
+        if not isinstance(branch, str) or not RELEASE_PATTERN.match(branch):
+            raise RosterError(f"plan '{plan}': branch must be release/<name>, not {branch!r}")
+    return dict(plans)
 
 
 def find_agent(agents: list[Agent], name: str) -> Agent:
@@ -98,26 +130,51 @@ def check_skills(agents: list[Agent], skills_dir: Path) -> None:
         )
 
 
-def render(template: str, agent: Agent, chat_id: str, project_root: str) -> str:
+def check_path(path: str, what: str) -> str:
+    if not path.startswith("/") or any(c in path for c in "\n\r\t\"`$*?[]()"):
+        raise RosterError(f"{what} must be an absolute path without quotes, '$', globs or line breaks")
+    return path.rstrip("/") or "/"
+
+
+def role_name(agent: Agent) -> str:
+    return "workflow" if agent.github else "readonly"
+
+
+def render(
+    template: str, agent: Agent, chat_id: str, project_root: str, slot_dir: str, rules: str = ""
+) -> str:
     if not CHAT_ID_PATTERN.match(chat_id):
         raise RosterError("chat id must be a numeric Telegram user id")
-    if not project_root.startswith("/") or any(c in project_root for c in "\n\r\t\"`$"):
-        raise RosterError("project root must be an absolute path without quotes, '$' or line breaks")
     values = {
         "name": agent.name,
         "display": agent.display,
         "skill": agent.skill,
         "role": agent.role,
         "chat_id": chat_id,
-        "project_root": project_root.rstrip("/") or "/",
+        "project_root": check_path(project_root, "project root"),
+        "slot_dir": check_path(slot_dir, "slot dir"),
     }
-    result = template
+    result = template.replace("{{rules}}", rules.strip("\n"))
     for key, value in values.items():
         result = result.replace("{{" + key + "}}", value)
     leftover = re.findall(r"\{\{[a-z_]+\}\}", result)
     if leftover:
         raise RosterError(f"template has unknown placeholders: {sorted(set(leftover))}")
     return result
+
+
+def merged_settings(claude_dir: Path, agent: Agent, project_root: str, slot_dir: str) -> dict:
+    """agent-settings.json plus the agent's role file; permission lists are concatenated."""
+    base = json.loads((claude_dir / "agent-settings.json").read_text(encoding="utf-8"))
+    role = json.loads((claude_dir / f"role-{role_name(agent)}.json").read_text(encoding="utf-8"))
+    permissions = base.setdefault("permissions", {})
+    for key, rules in role.get("permissions", {}).items():
+        permissions[key] = permissions.get(key, []) + rules
+    if agent.github:
+        # Pre-approve file edits only in the agent's own folder and its ticket slot.
+        for folder in (check_path(project_root, "project root"), check_path(slot_dir, "slot dir")):
+            permissions["allow"].append(f"Edit(/{folder}/**)")
+    return base
 
 
 def main(argv: list[str]) -> int:
@@ -134,6 +191,17 @@ def main(argv: list[str]) -> int:
     render_cmd.add_argument("template", type=Path)
     render_cmd.add_argument("--chat-id", required=True)
     render_cmd.add_argument("--project-root", required=True)
+    render_cmd.add_argument("--slot-dir", required=True)
+
+    plans_cmd = sub.add_parser("plans")
+    plans_cmd.add_argument("roster", type=Path)
+
+    settings_cmd = sub.add_parser("settings")
+    settings_cmd.add_argument("roster", type=Path)
+    settings_cmd.add_argument("name")
+    settings_cmd.add_argument("--claude-dir", type=Path, required=True)
+    settings_cmd.add_argument("--project-root", required=True)
+    settings_cmd.add_argument("--slot-dir", required=True)
 
     args = parser.parse_args(argv)
     try:
@@ -142,13 +210,22 @@ def main(argv: list[str]) -> int:
             if args.skills_dir is not None:
                 check_skills(agents, args.skills_dir)
             for agent in agents:
-                fields = (agent.name, agent.display, agent.skill, agent.role, "yes" if agent.notion else "no")
-                sys.stdout.write("\t".join(fields) + "\n")
-        else:
+                flags = ("yes" if agent.notion else "no", "yes" if agent.github else "no")
+                sys.stdout.write("\t".join((agent.name, agent.display, agent.skill, agent.role, *flags)) + "\n")
+        elif args.command == "plans":
+            for plan, branch in load_plans(args.roster).items():
+                sys.stdout.write(f"{plan}\t{branch}\n")
+        elif args.command == "render":
             agent = find_agent(agents, args.name)
             template = args.template.read_text(encoding="utf-8")
-            sys.stdout.write(render(template, agent, args.chat_id, args.project_root))
-    except (RosterError, OSError) as exc:
+            rules_file = args.template.parent / f"rules-{role_name(agent)}.md"
+            rules = rules_file.read_text(encoding="utf-8") if "{{rules}}" in template else ""
+            sys.stdout.write(render(template, agent, args.chat_id, args.project_root, args.slot_dir, rules))
+        else:
+            agent = find_agent(agents, args.name)
+            settings = merged_settings(args.claude_dir, agent, args.project_root, args.slot_dir)
+            sys.stdout.write(json.dumps(settings, indent=2) + "\n")
+    except (RosterError, OSError, json.JSONDecodeError) as exc:
         sys.stderr.write(f"roster: {exc}\n")
         return 1
     return 0
