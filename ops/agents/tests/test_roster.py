@@ -73,23 +73,34 @@ def test_tab_in_value_is_refused(tmp_path: Path) -> None:
 def test_render_fills_every_placeholder() -> None:
     agents = roster.load_roster(ROSTER_FILE)
     sofia = roster.find_agent(agents, "sofia")
-    text = roster.render(TEMPLATE_FILE.read_text(encoding="utf-8"), sofia, "412587349")
+    text = roster.render(
+        TEMPLATE_FILE.read_text(encoding="utf-8"), sofia, "412587349", "/home/pmj/pmj/agents/sofia/"
+    )
     assert "{{" not in text
     assert "You are Sofia" in text
     assert "`bmad-agent-po`" in text
     assert "chat_id `412587349`" in text
+    assert "`{project-root}` is `/home/pmj/pmj/agents/sofia`" in text
+    assert "/home/pmj/pmj/agents/sofia/.claude/skills/bmad-agent-po" in text
 
 
 def test_render_refuses_a_non_numeric_chat_id() -> None:
     agent = roster.Agent(name="a", display="A", skill="s", role="r")
     with pytest.raises(roster.RosterError, match="numeric"):
-        roster.render("{{chat_id}}", agent, "12; rm -rf /")
+        roster.render("{{chat_id}}", agent, "12; rm -rf /", "/x")
 
 
 def test_render_refuses_unknown_placeholders() -> None:
     agent = roster.Agent(name="a", display="A", skill="s", role="r")
     with pytest.raises(roster.RosterError, match="unknown placeholders"):
-        roster.render("{{nope}}", agent, "1")
+        roster.render("{{nope}}", agent, "1", "/x")
+
+
+@pytest.mark.parametrize("root", ["relative/path", "/a\nb", '/a"b', "/a$b"])
+def test_render_refuses_a_bad_project_root(root: str) -> None:
+    agent = roster.Agent(name="a", display="A", skill="s", role="r")
+    with pytest.raises(roster.RosterError, match="project root"):
+        roster.render("{{project_root}}", agent, "1", root)
 
 
 def test_check_skills_names_missing_skills(tmp_path: Path) -> None:
