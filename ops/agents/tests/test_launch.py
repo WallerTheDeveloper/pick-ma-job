@@ -27,10 +27,47 @@ if [[ "$1" == plugin && "$2" == install ]]; then echo "$3" >>"$FAKE_STATE/plugin
 name="$(basename "$PWD")"
 printf '%s\\n' "$@" >"$FAKE_STATE/args-$name"
 printf '%s\\n' "$TELEGRAM_STATE_DIR" >"$FAKE_STATE/statedir-$name"
+env >"$FAKE_STATE/env-$name"
+# Like Claude Code: a warning before a development channel loads, with Exit preselected here.
+if [[ " $* " == *" --dangerously-load-development-channels "* ]]; then
+  options=("I am using this for local development" "Exit")
+  selected=1
+  while true; do
+    clear
+    echo "WARNING: Loading development channels"
+    echo "  server:pmj-events"
+    cat "$FAKE_STATE/extra-channel" 2>/dev/null
+    for i in 0 1; do
+      if ((i == selected)); then echo " ❯ ${options[i]}"; else echo "   ${options[i]}"; fi
+    done
+    IFS= read -rsn1 key
+    if [[ "$key" == $'\\e' ]]; then
+      read -rsn2 key
+      [[ "$key" == "[B" || "$key" == "OB" || "$key" == "[A" || "$key" == "OA" ]] && selected=$((1 - selected))
+    elif [[ -z "$key" ]]; then
+      break
+    fi
+  done
+  echo "$selected" >"$FAKE_STATE/devchoice-$name"
+  clear
+  ((selected == 0)) || exit 1
+fi
 bash -c 'exec -a server.ts sleep 300' &
 echo $! >"$TELEGRAM_STATE_DIR/bot.pid"
 echo $! >>"$FAKE_STATE/pids"
 wait
+"""
+
+
+# Answers like GitHub for a token that starts with ghp_: the user, and the token's scopes.
+FAKE_GH = """#!/usr/bin/env bash
+[[ "$GH_TOKEN" == ghp_* ]] || { echo "HTTP 401" >&2; exit 1; }
+if [[ "$1 $2" == "api user" ]]; then echo "pmj-bot 4242"; exit 0; fi
+if [[ "$1 $2 $3" == "api -i user" ]]; then
+  printf 'HTTP/2.0 200 OK\\r\\nX-Oauth-Scopes: %s\\r\\n\\r\\n{}\\n' "${FAKE_SCOPES-public_repo}"
+  exit 0
+fi
+printf 'token=%s args=%s\\n' "$GH_TOKEN" "$*"
 """
 
 
@@ -60,6 +97,7 @@ def world(tmp_path: Path) -> Iterator[dict[str, object]]:
         folder.mkdir()
 
     (bin_dir / "claude").write_text(FAKE_CLAUDE, encoding="utf-8")
+    (bin_dir / "gh").write_text(FAKE_GH, encoding="utf-8")
     for tool in ("bun", "uv"):
         (bin_dir / tool).write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
     for tool in bin_dir.iterdir():
@@ -351,3 +389,203 @@ def test_a_worktree_on_its_own_pushed_branch_stays_there(world: dict[str, object
     run(["git", "-C", str(wt), "-c", "core.hooksPath=/dev/null", "push", "-q", "origin", ":agent/plan-landing"], env)
     launch(world, "setup")
     assert run(["git", "-C", str(wt), "branch", "--show-current"], env).strip() == ""
+
+
+CHANNEL_SDK = Path("ops/agents/channel/node_modules/@modelcontextprotocol/sdk/package.json")
+TOKEN = "ghp_" + "a" * 36
+
+
+def test_setup_creates_the_events_secret_and_the_credential_helper(world: dict[str, object]) -> None:
+    home: Path = world["home"]  # type: ignore[assignment]
+    repo: Path = world["repo"]  # type: ignore[assignment]
+    env: dict[str, str] = world["env"]  # type: ignore[assignment]
+
+    out = launch(world, "setup", "--telegram-user-id", "1")
+    assert "pmj-events channel installed" in out
+    assert "No GH_TOKEN yet" in out
+    secret = home / ".config/pmj-agents/events-secret"
+    assert oct(secret.stat().st_mode & 0o777) == "0o600"
+    value = secret.read_text().strip()
+    assert len(value) == 64 and all(c in "0123456789abcdef" for c in value)
+
+    # A second setup keeps the secret.
+    launch(world, "setup")
+    assert secret.read_text().strip() == value
+
+    helpers = run(["git", "-C", str(repo), "config", "--get-all", "credential.https://github.com.helper"], env)
+    assert helpers.splitlines() == ["", f"!bash '{repo}/ops/agents/github/git-credential.sh'"]
+
+
+def test_agents_load_the_channel_and_the_launcher_answers_its_prompt(world: dict[str, object]) -> None:
+    home: Path = world["home"]  # type: ignore[assignment]
+    state: Path = world["state"]  # type: ignore[assignment]
+    repo: Path = world["repo"]  # type: ignore[assignment]
+    config = home / ".config" / "pmj-agents"
+
+    launch(world, "setup", "--telegram-user-id", "1")
+    launch(world, "set-token", "sofia", stdin="111:aaa\n")
+    launch(world, "set-token", "lead", stdin="222:bbb\n")
+
+    # Without the channel installed, agents start without it and say so.
+    out = launch(world, "start", "lead")
+    assert "lead: starting without pmj-events" in out
+    assert wait_for(lambda: (state / "args-lead").exists())
+    assert "--dangerously-load-development-channels" not in (state / "args-lead").read_text().splitlines()
+    launch(world, "stop")
+    (state / "args-lead").unlink()
+
+    sdk = repo / CHANNEL_SDK
+    sdk.parent.mkdir(parents=True)
+    sdk.write_text("{}", encoding="utf-8")
+    (config / ".env").write_text("NOTION_TOKEN=ntn_test\n", encoding="utf-8")
+    server = repo / NOTION_SERVER
+    server.parent.mkdir(parents=True)
+    server.write_text("", encoding="utf-8")
+
+    out = launch(world, "start", "sofia", "lead")
+    assert "sofia: confirmed the development channels prompt for pmj-events" in out
+    assert "lead: confirmed the development channels prompt for pmj-events" in out
+    assert (state / "devchoice-sofia").read_text().strip() == "0"
+    assert wait_for(lambda: (state / "args-sofia").exists() and (state / "args-lead").exists())
+
+    args = (state / "args-sofia").read_text().splitlines()
+    i = args.index("--dangerously-load-development-channels")
+    assert args[i + 1 : i + 3] == ["server:pmj-events", "--settings"]
+    mcp = json.loads(Path(args[args.index("--mcp-config") + 1]).read_text())
+    bun = shutil.which("bun", path=world["env"]["PATH"])  # type: ignore[index]
+    assert mcp["mcpServers"]["pmj-events"] == {
+        "command": bun,
+        "args": [str(repo / "ops/agents/channel/src/server.ts")],
+        "env": {
+            "PMJ_AGENT_NAME": "sofia",
+            "PMJ_EVENTS_PORT": "8806",
+            "PMJ_EVENTS_SECRET_FILE": str(config / "events-secret"),
+            "PMJ_DISPATCHER_URL": "http://127.0.0.1:8790/agent-message",
+        },
+    }
+    assert set(mcp["mcpServers"]) == {"notion", "pmj-events"}
+    secret = (config / "events-secret").read_text().strip()
+    assert secret not in Path(args[args.index("--mcp-config") + 1]).read_text()
+
+    lead = (state / "args-lead").read_text().splitlines()
+    lead_mcp = json.loads(Path(lead[lead.index("--mcp-config") + 1]).read_text())
+    assert set(lead_mcp["mcpServers"]) == {"pmj-events"}
+    assert lead_mcp["mcpServers"]["pmj-events"]["env"]["PMJ_EVENTS_PORT"] == "8801"
+
+    # Workflow agents get the gh wrapper first on PATH; the token is never in their environment.
+    sofia_env = (state / "env-sofia").read_text()
+    assert f"PATH={repo}/ops/agents/github/bin:" in sofia_env
+    assert "PMJ_GH=" in sofia_env and "GH_TOKEN" not in sofia_env
+    assert "ops/agents/github/bin" not in (state / "env-lead").read_text()
+
+    status = launch(world, "status")
+    assert "AGENT      WINDOW   BOT   TOKEN  NOTION EVENTS" in status
+    assert "sofia      running  up    yes    on     down" in status
+    assert "mary       none     down  no     -      down" in status
+    assert "dispatcher none     down" in status
+
+
+def test_a_prompt_naming_other_channels_is_left_to_the_human(world: dict[str, object]) -> None:
+    state: Path = world["state"]  # type: ignore[assignment]
+    repo: Path = world["repo"]  # type: ignore[assignment]
+    launch(world, "setup", "--telegram-user-id", "1")
+    launch(world, "set-token", "lead", stdin="222:bbb\n")
+    sdk = repo / CHANNEL_SDK
+    sdk.parent.mkdir(parents=True)
+    sdk.write_text("{}", encoding="utf-8")
+    (state / "extra-channel").write_text("  plugin:evil@somewhere\n", encoding="utf-8")
+
+    out = launch(world, "start", "lead")
+    assert "lead: the development channels prompt names other channels" in out
+    assert not (state / "devchoice-lead").exists()
+
+
+def test_the_dispatcher_runs_in_its_own_window_and_restarts(world: dict[str, object]) -> None:
+    home: Path = world["home"]  # type: ignore[assignment]
+    launch(world, "setup", "--telegram-user-id", "1")
+    config = home / ".config" / "pmj-agents"
+
+    out = launch(world, "start", "dispatcher")
+    assert "dispatcher: skipped, needs NOTION_TOKEN and GH_TOKEN" in out
+
+    (config / ".env").write_text(f"NOTION_TOKEN=ntn_test\nGH_TOKEN={TOKEN}\n", encoding="utf-8")
+    out = launch(world, "start", "dispatcher")
+    assert "dispatcher: started" in out
+    script = (config / "run" / "dispatcher.sh").read_text()
+    assert "bun src/main.ts" in script and "PMJ_ROSTER=" in script
+    assert TOKEN not in script
+    # The fake bun exits at once, so the loop logs the exit and waits to restart.
+    log = home / ".local/state/pmj-agents/dispatcher.log"
+    assert wait_for(lambda: log.exists() and "pmj-dispatcher exited with 0" in log.read_text())
+    assert "dispatcher running  down" in launch(world, "status")
+    assert "already running" in launch(world, "start", "dispatcher")
+    assert "dispatcher: stopped" in launch(world, "stop", "dispatcher")
+
+
+def test_set_github_token_stores_it_once_and_sets_the_commit_author(world: dict[str, object]) -> None:
+    home: Path = world["home"]  # type: ignore[assignment]
+    repo: Path = world["repo"]  # type: ignore[assignment]
+    env: dict[str, str] = world["env"]  # type: ignore[assignment]
+    launch(world, "setup", "--telegram-user-id", "1")
+    env_file = home / ".config/pmj-agents/.env"
+    env_file.write_text("NOTION_TOKEN=ntn_test\nGH_TOKEN=ghp_old\n", encoding="utf-8")
+
+    out = launch(world, "set-github-token", stdin=TOKEN + "\n")
+    assert "Stored GH_TOKEN for pmj-bot" in out
+    assert env_file.read_text() == f"NOTION_TOKEN=ntn_test\nGH_TOKEN={TOKEN}\n"
+    assert oct(env_file.stat().st_mode & 0o777) == "0o600"
+    assert run(["git", "-C", str(repo), "config", "user.name"], env).strip() == "pmj-bot"
+    assert run(["git", "-C", str(repo), "config", "user.email"], env).strip() == "4242+pmj-bot@users.noreply.github.com"
+    assert TOKEN not in out
+
+
+@pytest.mark.parametrize(
+    "token, scopes, message",
+    [
+        ("github_pat_abc", "public_repo", "classic GitHub token"),
+        (TOKEN, "read:user, gist", "needs the public_repo scope"),
+    ],
+)
+def test_set_github_token_refuses_bad_tokens(world: dict[str, object], token: str, scopes: str, message: str) -> None:
+    launch(world, "setup", "--telegram-user-id", "1")
+    env = dict(world["env"])  # type: ignore[arg-type]
+    env["FAKE_SCOPES"] = scopes
+    result = subprocess.run(
+        ["bash", str(world["launch"]), "set-github-token"], env=env, input=token + "\n", text=True, capture_output=True
+    )
+    assert result.returncode == 1
+    assert message in result.stderr
+
+
+def test_git_credential_helper_answers_only_github_https(tmp_path: Path) -> None:
+    helper = AGENTS_DIR / "github" / "git-credential.sh"
+    (tmp_path / ".env").write_text(f"OTHER=1\nGH_TOKEN={TOKEN}\n", encoding="utf-8")
+    env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "PMJ_CONFIG_DIR": str(tmp_path)}
+
+    def ask(action: str, request: str) -> str:
+        return run(["bash", str(helper), action], env, stdin=request)
+
+    assert ask("get", "protocol=https\nhost=github.com\n\n") == f"username=x-access-token\npassword={TOKEN}\n"
+    assert ask("get", "protocol=https\nhost=gitlab.com\n\n") == ""
+    assert ask("get", "protocol=http\nhost=github.com\n\n") == ""
+    assert ask("store", "protocol=https\nhost=github.com\npassword=x\n\n") == ""
+    (tmp_path / ".env").write_text("OTHER=1\n", encoding="utf-8")
+    assert ask("get", "protocol=https\nhost=github.com\n\n") == ""
+
+
+def test_gh_wrapper_passes_the_token_to_the_real_gh_only(tmp_path: Path) -> None:
+    wrapper = AGENTS_DIR / "github" / "bin" / "gh"
+    real = tmp_path / "real-gh"
+    real.write_text(FAKE_GH, encoding="utf-8")
+    real.chmod(0o755)
+    env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "PMJ_CONFIG_DIR": str(tmp_path)}
+
+    result = subprocess.run(["bash", str(wrapper), "pr", "view"], env=env, text=True, capture_output=True)
+    assert result.returncode == 1 and "PMJ_GH" in result.stderr
+
+    env["PMJ_GH"] = str(real)
+    result = subprocess.run(["bash", str(wrapper), "pr", "view"], env=env, text=True, capture_output=True)
+    assert result.returncode == 1 and "no GH_TOKEN" in result.stderr
+
+    (tmp_path / ".env").write_text(f"GH_TOKEN={TOKEN}\n", encoding="utf-8")
+    assert run(["bash", str(wrapper), "pr", "view", "3"], env) == f"token={TOKEN} args=pr view 3\n"

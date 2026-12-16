@@ -164,9 +164,29 @@ def test_list_output_is_tab_separated(capsys: pytest.CaptureFixture[str]) -> Non
     lines = capsys.readouterr().out.splitlines()
     assert len(lines) == 10
     assert lines[0].split("\t")[:3] == ["lead", "Lead", "bmad"]
-    assert lines[0].split("\t")[4:] == ["no", "no"]
+    assert lines[0].split("\t")[4:] == ["no", "no", "8801"]
     assert [line.split("\t")[4] for line in lines].count("yes") == 3
-    assert [line.split("\t")[0] for line in lines if line.endswith("\tyes")] == ["sofia", "amelia-1", "amelia-2"]
+    assert [line.split("\t")[0] for line in lines if line.split("\t")[5] == "yes"] == ["sofia", "amelia-1", "amelia-2"]
+
+
+def test_dispatcher_port(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert roster.main(["dispatcher", str(ROSTER_FILE)]) == 0
+    assert capsys.readouterr().out == "8790\n"
+    agent = '[[agent]]\nname = "a"\ndisplay = "A"\nskill = "s"\nrole = "r"\nport = 9000\n'
+    for table, message in (
+        ("", "no \\[dispatcher\\]"),
+        ("[dispatcher]\nport = 80\n", "must be a number"),
+        ("[dispatcher]\nport = 9000\n", "also an agent's port"),
+    ):
+        with pytest.raises(roster.RosterError, match=message):
+            roster.load_dispatcher_port(write(tmp_path, agent + table))
+
+
+@pytest.mark.parametrize("name", ["dispatcher", "control"])
+def test_launcher_window_names_are_reserved(tmp_path: Path, name: str) -> None:
+    text = f'[[agent]]\nname = "{name}"\ndisplay = "A"\nskill = "s"\nrole = "r"\n'
+    with pytest.raises(roster.RosterError, match="reserved"):
+        roster.load_roster(write(tmp_path, text))
 
 
 def test_repo_plans_map_landing_to_its_release_branch(capsys: pytest.CaptureFixture[str]) -> None:

@@ -54,7 +54,7 @@ bun install && bun test   # tests (dev dependencies only)
 bun run typecheck
 ```
 
-It has no runtime dependencies. The launcher runs it as a service (T08).
+It has no runtime dependencies. `launch.sh start` runs it in the tmux window `dispatcher` with the launcher's paths, and restarts it 15 seconds after any exit. Its log is `~/.local/state/pmj-agents/dispatcher.log`.
 
 ## Limits
 

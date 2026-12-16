@@ -6,7 +6,7 @@ A Claude Code [channel](https://code.claude.com/docs/en/channels-reference) for 
 - **Messages between agents.** The `message_agent(to, text)` tool POSTs `{from, to, text}` to the dispatcher's `/agent-message`, which delivers it to the other agent's channel as an `agent_message` event. `from` is always this session's `PMJ_AGENT_NAME`, never a value Claude passes.
 - **No permission relay.** The server doesn't declare `claude/channel/permission`, so permission prompts go to the human over Telegram only.
 
-The launcher doesn't load this channel yet. That comes with the rest of step 2: a port per agent in `agents.toml`, the secret file, and the start flag below.
+`launch.sh` loads it for every agent with a `port` in `agents.toml`: `setup` installs it and creates the secret file, and `start` adds it to the agent's MCP config and passes `--dangerously-load-development-channels server:pmj-events`.
 
 ## HTTP
 

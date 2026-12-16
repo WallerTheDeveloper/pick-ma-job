@@ -133,7 +133,8 @@ Workflow agents follow `.claude/skills/pmj-ticket-workflow`.
 ```bash
 ops/agents/launch.sh setup            # tools check, Telegram user id, plugin, worktrees
 ops/agents/launch.sh set-token <name> # store an agent's bot token
-ops/agents/launch.sh start|stop|restart [name...]
+ops/agents/launch.sh set-github-token # store the machine account's GitHub token
+ops/agents/launch.sh start|stop|restart [name...|dispatcher]
 ops/agents/launch.sh status
 pytest ops/agents/tests               # roster and launcher tests (need tmux)
 (cd ops/agents/channel && bun install && bun test)  # pmj-events channel tests
