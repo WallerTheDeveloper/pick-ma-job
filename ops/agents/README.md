@@ -1,6 +1,6 @@
 # Agent team
 
-Ten BMAD agents run on Daniel's Windows PC, inside WSL2. Each agent is its own Claude Code session in a tmux window, works in its own git worktree, and talks to Daniel through its own Telegram bot in a private chat.
+Ten BMAD agents run on a Windows PC, inside WSL2. Each agent is its own Claude Code session in a tmux window, works in its own git worktree, and talks to its human through its own Telegram bot in a private chat. The human gives the work and approves anything outside the agents' allow list.
 
 This is step 1: the agents can chat, read and research. They have no GitHub or Notion access yet. The ticket workflow (Notion webhooks, dispatcher, GitHub guardrails) comes in step 2. The design is in the project's `knowledge/claude/tasks/agent-team/PLAN.md`.
 
@@ -24,7 +24,7 @@ The roster is `agents.toml`. Every agent follows `prompts/team-rules.md` and run
 |---|---|
 | `~/pmj/repo` | Clone of this repo. The launcher runs from here. |
 | `~/pmj/agents/<name>` | The agent's git worktree, detached at `origin/master`. Each start moves it to the latest `origin/master` if it has no local changes. |
-| `~/.config/pmj-agents/telegram-user-id` | Daniel's numeric Telegram user ID. |
+| `~/.config/pmj-agents/telegram-user-id` | The human's numeric Telegram user ID: the only account the bots accept. |
 | `~/.config/pmj-agents/telegram/<name>/` | The agent's bot token (`.env`), allowlist (`access.json`) and `bot.pid`. Mode 700, and 600 for files. |
 | `~/.config/pmj-agents/run/` | Each agent's rendered rules and start script. |
 

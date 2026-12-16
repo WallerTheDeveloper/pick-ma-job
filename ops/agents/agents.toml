@@ -13,7 +13,7 @@
 #            the worktree folder and the Telegram state folder.
 #   display  the name the agent uses in Telegram.
 #   skill    the BMAD skill that gives the agent its persona (.claude/skills/<skill>).
-#   role     one line: what Daniel asks this agent for.
+#   role     one line: what the human asks this agent for.
 
 [[agent]]
 name = "lead"

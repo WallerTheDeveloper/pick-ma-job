@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Pick Ma Job agent team launcher. Runs in WSL as the agent user (see README.md).
 #
-#   launch.sh setup [--telegram-user-id ID]   check tools, store Daniel's Telegram id,
+#   launch.sh setup [--telegram-user-id ID]   check tools, store the human's Telegram id,
 #                                             install the Telegram plugin, create worktrees
 #   launch.sh set-token <name>                store an agent's bot token (input hidden)
 #   launch.sh start [--hold] [name...]        start agents (all by default) in tmux
@@ -178,7 +178,7 @@ cmd_set_token() {
   mkdir -p "$dir"
   chmod 700 "$dir"
   (umask 077 && printf 'TELEGRAM_BOT_TOKEN=%s\n' "$token" >"$dir/.env")
-  # Only Daniel's Telegram account can reach this bot. No pairing step.
+  # Only the human's Telegram account can reach this bot. No pairing step.
   (umask 077 && printf '{\n  "dmPolicy": "allowlist",\n  "allowFrom": ["%s"],\n  "groups": {},\n  "pending": {}\n}\n' \
     "$user_id" >"$dir/access.json")
   say "$name: token stored in $dir (mode 600). Open the bot in Telegram and press Start once."
@@ -218,7 +218,7 @@ start_one() {
     printf '#!/usr/bin/env bash\n'
     printf 'cd %q || exit 1\n' "$wt"
     printf 'export TELEGRAM_STATE_DIR=%q\n' "$dir"
-    # Default mode: anything outside the allow list asks Daniel (relayed to Telegram),
+    # Default mode: anything outside the allow list asks the human (relayed to Telegram),
     # whatever default the account or user settings set.
     printf 'exec claude --name %q --permission-mode default --channels %q --settings %q --append-system-prompt-file %q %q\n' \
       "pmj-$name" "$CHANNEL" "$SETTINGS_FILE" "$rules" "$START_PROMPT"
