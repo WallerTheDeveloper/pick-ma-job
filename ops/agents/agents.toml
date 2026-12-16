@@ -1,0 +1,76 @@
+# Pick Ma Job agent team: one entry per Claude Code session.
+#
+# Each entry runs in its own tmux window, in its own git worktree of the repo,
+# with its own Telegram bot (state in ~/.config/pmj-agents/telegram/<name>/).
+#
+# To add an agent: add an entry here, create a bot with @BotFather, then run
+#   ops/agents/launch.sh setup
+#   ops/agents/launch.sh set-token <name>
+#   ops/agents/launch.sh start <name>
+#
+# Fields
+#   name     lowercase id: letters, digits and "-". Used for the tmux window,
+#            the worktree folder and the Telegram state folder.
+#   display  the name the agent uses in Telegram.
+#   skill    the BMAD skill that gives the agent its persona (.claude/skills/<skill>).
+#   role     one line: what the human asks this agent for.
+
+[[agent]]
+name = "lead"
+display = "Lead"
+skill = "bmad"
+role = "Your entry point: questions about the team and BMAD, and which agent to ask for what."
+
+[[agent]]
+name = "mary"
+display = "Mary"
+skill = "bmad-agent-analyst"
+role = "Business analyst: market, domain and competitor research on request."
+
+[[agent]]
+name = "john"
+display = "John"
+skill = "bmad-agent-pm"
+role = "Product manager: requirements and PRDs on request."
+
+[[agent]]
+name = "sally"
+display = "Sally"
+skill = "bmad-agent-ux-designer"
+role = "UX designer: UX and visual design on request."
+
+[[agent]]
+name = "winston"
+display = "Winston"
+skill = "bmad-agent-architect"
+role = "Architect: technical architecture and design decisions on request."
+
+[[agent]]
+name = "sofia"
+display = "Sofia"
+skill = "bmad-agent-po"
+role = "Product owner: writes and refines agent tickets."
+
+[[agent]]
+name = "amelia-1"
+display = "Amelia 1"
+skill = "bmad-agent-dev"
+role = "Developer: implements approved agent tickets."
+
+[[agent]]
+name = "amelia-2"
+display = "Amelia 2"
+skill = "bmad-agent-dev"
+role = "Developer: implements approved agent tickets."
+
+[[agent]]
+name = "murat"
+display = "Murat"
+skill = "bmad-tea"
+role = "Test architect: test strategy and test reviews on request."
+
+[[agent]]
+name = "smithy"
+display = "Smithy"
+skill = "bmad-toolsmith"
+role = "Toolsmith: builds new agents and skills for the team."

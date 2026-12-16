@@ -1,0 +1,22 @@
+{
+  "permissions": {
+    "defaultMode": "default",
+    "allow": [
+      "mcp__plugin_telegram_telegram__*",
+      "Bash(uv run *_bmad/scripts/*)",
+      "Bash(uv run *.claude/skills/*)"
+    ],
+    "deny": [
+      "Bash(git push*)",
+      "Bash(git checkout*)",
+      "Bash(git switch*)",
+      "Bash(git merge*)",
+      "Bash(git rebase*)",
+      "Bash(git reset*)",
+      "Bash(git worktree*)",
+      "Bash(git branch -d*)",
+      "Bash(git branch -D*)",
+      "Bash(gh *)"
+    ]
+  }
+}
