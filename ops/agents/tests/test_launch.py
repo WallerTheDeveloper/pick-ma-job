@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 AGENTS_DIR = Path(__file__).resolve().parents[1]
-SKILLS = ["bmad", "bmad-agent-analyst"]
+SKILLS = ["bmad", "bmad-agent-analyst", "bmad-agent-po"]
 
 pytestmark = pytest.mark.skipif(
     shutil.which("tmux") is None or shutil.which("git") is None,
@@ -77,7 +77,9 @@ def world(tmp_path: Path) -> Iterator[dict[str, object]]:
 
     # An "origin" whose master holds the launcher and two of the roster's skills.
     seed = tmp_path / "seed"
-    shutil.copytree(AGENTS_DIR, seed / "ops" / "agents", ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree(
+        AGENTS_DIR, seed / "ops" / "agents", ignore=shutil.ignore_patterns("__pycache__", "node_modules")
+    )
     for skill in SKILLS:
         (seed / ".claude" / "skills" / skill).mkdir(parents=True)
         (seed / ".claude" / "skills" / skill / "SKILL.md").write_text("---\n---\n", encoding="utf-8")
@@ -91,7 +93,10 @@ def world(tmp_path: Path) -> Iterator[dict[str, object]]:
     repo = home / "pmj" / "repo"
     run(["git", "clone", "-q", str(origin), str(repo)], env)
 
-    world = {"env": env, "home": home, "state": state, "launch": str(repo / "ops/agents/launch.sh")}
+    world = {
+        "env": env, "home": home, "state": state, "repo": repo,
+        "launch": str(repo / "ops/agents/launch.sh"),
+    }
     yield world
 
     subprocess.run(["tmux", "kill-server"], env=env, capture_output=True)
@@ -152,6 +157,10 @@ def test_setup_token_start_status_stop(world: dict[str, object]) -> None:
     assert wait_for(lambda: "lead       running  up" in launch(world, "status"))
     assert "already running" in launch(world, "start", "lead")
 
+    out = launch(world, "restart", "lead")
+    assert "lead: stopped" in out and "lead: started" in out
+    assert wait_for(lambda: "lead       running  up" in launch(world, "status"))
+
     assert "lead: stopped" in launch(world, "stop", "lead")
     assert "lead       none" in launch(world, "status")
     assert "stopped all agents" in launch(world, "stop")
@@ -167,6 +176,22 @@ def test_set_token_refuses_garbage(world: dict[str, object]) -> None:
     assert "does not look like a bot token" in result.stderr
 
 
+def test_restart_passes_hold_to_start_only(world: dict[str, object]) -> None:
+    launch(world, "setup", "--telegram-user-id", "1")
+    env = dict(world["env"])  # type: ignore[arg-type]
+    proc = subprocess.Popen(
+        ["bash", str(world["launch"]), "restart", "--hold", "lead"],
+        env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    )
+    try:
+        # --hold ends in `sleep infinity`, so the process stays up instead of failing.
+        time.sleep(2)
+        assert proc.poll() is None, proc.communicate()
+    finally:
+        proc.terminate()
+        proc.wait(timeout=10)
+
+
 def test_unknown_agent_is_refused(world: dict[str, object]) -> None:
     launch(world, "setup", "--telegram-user-id", "1")
     result = subprocess.run(
@@ -175,3 +200,98 @@ def test_unknown_agent_is_refused(world: dict[str, object]) -> None:
     )
     assert result.returncode == 1
     assert "no agent named 'nobody'" in result.stderr
+
+
+NOTION_SERVER = Path("ops/agents/notion-mcp/node_modules/@notionhq/notion-mcp-server/bin/cli.mjs")
+
+
+def test_notion_tools_only_for_flagged_agents_with_a_token(world: dict[str, object]) -> None:
+    home: Path = world["home"]  # type: ignore[assignment]
+    state: Path = world["state"]  # type: ignore[assignment]
+    repo: Path = world["repo"]  # type: ignore[assignment]
+    config = home / ".config" / "pmj-agents"
+
+    launch(world, "setup", "--telegram-user-id", "412587349")
+    launch(world, "set-token", "sofia", stdin="111:aaa\n")
+    launch(world, "set-token", "lead", stdin="222:bbb\n")
+
+    # No token yet: sofia starts without the Notion tools and says why.
+    out = launch(world, "start", "sofia")
+    assert "sofia: starting without Notion tools" in out
+    assert wait_for(lambda: (state / "args-sofia").exists())
+    assert "--mcp-config" not in (state / "args-sofia").read_text().splitlines()
+    assert "sofia      running  up    yes    off" in launch(world, "status")
+    launch(world, "stop")
+    (state / "args-sofia").unlink()
+
+    # With the token and the server installed, sofia gets them and lead (notion = false) doesn't.
+    (config / ".env").write_text("OTHER=1\nNOTION_TOKEN=ntn_test\n", encoding="utf-8")
+    server = repo / NOTION_SERVER
+    server.parent.mkdir(parents=True)
+    server.write_text("", encoding="utf-8")
+    out = launch(world, "start", "sofia", "lead")
+    assert "without Notion" not in out
+    assert wait_for(lambda: (state / "args-sofia").exists() and (state / "args-lead").exists())
+
+    args = (state / "args-sofia").read_text().splitlines()
+    mcp_file = Path(args[args.index("--mcp-config") + 1])
+    assert args[args.index("--mcp-config") + 2] == "--append-system-prompt-file"
+    assert oct(mcp_file.stat().st_mode & 0o777) == "0o600"
+    mcp = json.loads(mcp_file.read_text())
+    assert mcp == {
+        "mcpServers": {
+            "notion": {
+                "command": "bash",
+                "args": [str(repo / "ops/agents/notion-mcp/run.sh")],
+                "env": {"PMJ_CONFIG_DIR": str(config)},
+            }
+        }
+    }
+    assert "ntn_test" not in mcp_file.read_text()
+    assert "--mcp-config" not in (state / "args-lead").read_text().splitlines()
+
+    status = launch(world, "status")
+    assert "sofia      running  up    yes    on" in status
+    assert "lead       running  up    yes    -" in status
+
+
+FAKE_BUN = """#!/usr/bin/env bash
+printf 'token=%s\\n' "$NOTION_TOKEN"
+printf 'arg=%s\\n' "$@"
+"""
+
+
+def test_notion_wrapper_reads_the_token_from_the_secrets_file(tmp_path: Path) -> None:
+    wrapper_dir = tmp_path / "notion-mcp"
+    wrapper_dir.mkdir()
+    shutil.copy(AGENTS_DIR / "notion-mcp" / "run.sh", wrapper_dir / "run.sh")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "bun").write_text(FAKE_BUN, encoding="utf-8")
+    (bin_dir / "bun").chmod(0o755)
+    config = tmp_path / "config"
+    config.mkdir()
+    env = {"PATH": f"{bin_dir}:{os.environ['PATH']}", "HOME": str(tmp_path), "PMJ_CONFIG_DIR": str(config)}
+
+    def wrapper() -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["bash", str(wrapper_dir / "run.sh")], env=env, text=True, capture_output=True, timeout=30
+        )
+
+    result = wrapper()
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert "no NOTION_TOKEN" in result.stderr
+
+    (config / ".env").write_text("TELEGRAM_BOT_TOKEN=x\nNOTION_TOKEN=ntn_abc\n", encoding="utf-8")
+    result = wrapper()
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert "launch.sh setup" in result.stderr
+
+    server = wrapper_dir / "node_modules" / "@notionhq" / "notion-mcp-server" / "bin" / "cli.mjs"
+    server.parent.mkdir(parents=True)
+    server.write_text("", encoding="utf-8")
+    result = wrapper()
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == ["token=ntn_abc", f"arg={server}"]

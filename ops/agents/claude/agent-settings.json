@@ -5,9 +5,27 @@
       "mcp__plugin_telegram_telegram__*",
       "Bash(uv run *_bmad/scripts/*)",
       "Bash(uv run *.claude/skills/*)",
-      "Bash(git rev-parse *)"
+      "Bash(git rev-parse *)",
+      "mcp__notion__API-get-user",
+      "mcp__notion__API-get-users",
+      "mcp__notion__API-get-self",
+      "mcp__notion__API-post-search",
+      "mcp__notion__API-get-block-children",
+      "mcp__notion__API-retrieve-a-block",
+      "mcp__notion__API-retrieve-a-page",
+      "mcp__notion__API-retrieve-a-page-property",
+      "mcp__notion__API-retrieve-page-markdown",
+      "mcp__notion__API-retrieve-a-comment",
+      "mcp__notion__API-query-data-source",
+      "mcp__notion__API-retrieve-a-data-source",
+      "mcp__notion__API-list-data-source-templates",
+      "mcp__notion__API-retrieve-a-database"
     ],
     "deny": [
+      "mcp__notion__API-delete-a-block",
+      "mcp__notion__API-move-page",
+      "mcp__notion__API-create-a-data-source",
+      "mcp__notion__API-update-a-data-source",
       "Bash(git push*)",
       "Bash(git checkout*)",
       "Bash(git switch*)",
@@ -17,7 +35,9 @@
       "Bash(git worktree*)",
       "Bash(git branch -d*)",
       "Bash(git branch -D*)",
-      "Bash(gh *)"
+      "Bash(gh *)",
+      "Read(~/.config/pmj-agents/**)",
+      "Edit(~/.config/pmj-agents/**)"
     ]
   }
 }

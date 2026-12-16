@@ -1,0 +1,85 @@
+# Sofia's ticket store: the existing Notion "Tickets" database on the Project Management page.
+# Layered over .claude/skills/bmad-agent-po/config/notion-ticketing.toml; keys here win.
+# BMad adapts to this board: setup never creates a database or a property.
+# Agents reach Notion through the "notion" MCP server that ops/agents/launch.sh gives them,
+# which acts as the "PMJ agents" integration (ops/agents/notion-mcp/), never as a person.
+
+[tickets]
+store = "notion"
+key = "PMJ"
+database = "https://app.notion.com/p/433012c7399b8159b05cd89f8a1b7462"
+
+access = """
+Use the `notion` MCP server's tools, which call the Notion API as the "PMJ agents" integration:
+API-retrieve-a-page, API-retrieve-page-markdown, API-query-data-source, API-post-search,
+API-post-page, API-patch-page, API-update-page-markdown, API-create-a-comment,
+API-retrieve-a-comment, API-get-users. The hosted Notion MCP (notion-fetch and the like) is not
+for agents: it acts as a person, and the dispatcher must tell agent edits from the human's.
+Tickets live in data source 433012c7-399b-8184-8b3c-000b3cbe1ab4 of `database`; pass that id
+as data_source_id to API-query-data-source and as the parent of new pages
+({"type": "data_source_id", "data_source_id": "<id>"}). API-post-search finds pages by title.
+If the tools are missing, the agent has no Notion access: say so to the human, don't work around it.
+"""
+
+fields = """
+Properties: Name (title), Ticket ID (auto id PMJ-<n>, read-only), Origin (select: Agent, Human),
+Status (status), Depends on (relation to Tickets), Goal (text), Plan (select), Priority (select:
+HIGH, MEDIUM, LOW), Size (select: S, M, L), Touches (text: the folders or files the ticket changes,
+one per line), PR link (url). There is no Type, Parent, Assignee, Covers, Risk, Severity, Estimate
+or hitl property: those stay in the repo tree only and are never sent.
+"""
+
+reference = """
+A ticket is named by its Ticket ID, PMJ-<n>, and linked by its page url.
+"""
+
+[verbs]
+setup = """
+Never create a database, a property or a status option. API-retrieve-a-data-source on the data
+source in `access`, then compare its properties with `fields` and its Status options with
+[tickets.status]. Tell the human about any difference; the human changes the schema by hand.
+"""
+
+write = """
+tracker_id is the Ticket ID (PMJ-<n>); remote is the page url.
+Create with API-post-page under the data source in `access`:
+- Name: "T<nn> <title>", nn being the ticket's number in its epic, two digits;
+- Origin: Agent, always, and never changed afterwards;
+- Status: [tickets.status].backlog;
+- Goal, Size, Priority and Touches from the ticket;
+- Plan: the plan the ticket belongs to, such as v2.0.0-landing. Ask the human when the epic doesn't
+  say. Naming a new plan adds the select option;
+- Depends on: the pages of the tickets in `after`;
+- the body as the page content: right after creating, API-update-page-markdown with
+  replace_content, with sections Problem, Design and Acceptance criteria, the criteria as checkboxes.
+Change a page with API-patch-page (properties) and API-update-page-markdown (content).
+Write only pages whose Origin is Agent. Never set Approved, Changes Requested or Not Approved After
+PR: only the human sets those. Never move a page to the trash.
+"""
+
+query = """
+One ticket: API-retrieve-a-page for its properties and API-retrieve-page-markdown for its content;
+after is Depends on. Many: API-query-data-source on the data source in `access`, with a filter on
+any property, such as Status or Plan. Comments: API-retrieve-a-comment with the page id as
+block_id.
+"""
+
+# BMad type -> published or not. There is no Type property, so a mapped name is never written.
+# Programs, initiatives and epics stay in the repo tree; their tickets go to Notion.
+[tickets.types]
+program = ""
+initiative = ""
+epic = ""
+story = "story"
+spike = "spike"
+bug = "bug"
+
+# BMad state -> Status option. Sofia publishes only finished tickets, so her local draft is the
+# Draft stage and backlog is Ready For Review. Approved, Changes Requested and Not Approved After
+# PR are the human's, and To Do is for Human tickets: no BMad state maps to them.
+[tickets.status]
+backlog = "Ready For Review"
+in-progress = "In Progress"
+review = "In Review (PR)"
+done = "Done"
+dropped = "Dropped"

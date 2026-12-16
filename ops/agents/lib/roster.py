@@ -2,7 +2,8 @@
 
 Commands:
   list <roster> [--skills-dir DIR]
-      One line per agent: name, display, skill and role, separated by tabs.
+      One line per agent: name, display, skill, role and notion ("yes" or "no"),
+      separated by tabs.
       With --skills-dir, fail if an agent's skill folder is missing there.
   render <roster> <name> <template> --chat-id ID --project-root DIR
       Print the template with {{name}}, {{display}}, {{skill}}, {{role}},
@@ -23,6 +24,7 @@ from pathlib import Path
 NAME_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
 CHAT_ID_PATTERN = re.compile(r"^[0-9]{1,20}$")
 FIELDS = ("name", "display", "skill", "role")
+OPTIONAL_FIELDS = ("notion",)
 
 
 class RosterError(Exception):
@@ -35,6 +37,7 @@ class Agent:
     display: str
     skill: str
     role: str
+    notion: bool = False
 
 
 def load_roster(path: Path) -> list[Agent]:
@@ -61,9 +64,12 @@ def load_roster(path: Path) -> list[Agent]:
             if "\t" in value or "\n" in value or "\r" in value:
                 raise RosterError(f"agent #{index}: '{field}' must not contain tabs or line breaks")
             values[field] = value.strip()
-        unknown = set(entry) - set(FIELDS)
+        unknown = set(entry) - set(FIELDS) - set(OPTIONAL_FIELDS)
         if unknown:
             raise RosterError(f"agent #{index}: unknown keys {sorted(unknown)}")
+        notion = entry.get("notion", False)
+        if not isinstance(notion, bool):
+            raise RosterError(f"agent #{index}: 'notion' must be true or false")
         if not NAME_PATTERN.match(values["name"]):
             raise RosterError(
                 f"agent #{index}: name '{values['name']}' must be lowercase letters, digits and '-'"
@@ -73,7 +79,7 @@ def load_roster(path: Path) -> list[Agent]:
         if values["name"] in seen:
             raise RosterError(f"agent name '{values['name']}' appears twice")
         seen.add(values["name"])
-        agents.append(Agent(**values))
+        agents.append(Agent(**values, notion=notion))
     return agents
 
 
@@ -136,7 +142,8 @@ def main(argv: list[str]) -> int:
             if args.skills_dir is not None:
                 check_skills(agents, args.skills_dir)
             for agent in agents:
-                sys.stdout.write("\t".join((agent.name, agent.display, agent.skill, agent.role)) + "\n")
+                fields = (agent.name, agent.display, agent.skill, agent.role, "yes" if agent.notion else "no")
+                sys.stdout.write("\t".join(fields) + "\n")
         else:
             agent = find_agent(agents, args.name)
             template = args.template.read_text(encoding="utf-8")

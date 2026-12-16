@@ -37,6 +37,15 @@ def test_repo_roster_has_the_agreed_team() -> None:
     assert skills["amelia-1"] == skills["amelia-2"] == "bmad-agent-dev"
     assert skills["murat"] == "bmad-tea"
     assert skills["smithy"] == "bmad-toolsmith"
+    assert [a.name for a in agents if a.notion] == ["sofia", "amelia-1", "amelia-2"]
+
+
+def test_notion_flag_defaults_to_false_and_must_be_a_boolean(tmp_path: Path) -> None:
+    entry = '[[agent]]\nname = "a"\ndisplay = "A"\nskill = "bmad"\nrole = "r"\n'
+    assert roster.load_roster(write(tmp_path, entry))[0].notion is False
+    assert roster.load_roster(write(tmp_path, entry + "notion = true\n"))[0].notion is True
+    with pytest.raises(roster.RosterError, match="'notion' must be true or false"):
+        roster.load_roster(write(tmp_path, entry + 'notion = "yes"\n'))
 
 
 def test_duplicate_names_are_refused(tmp_path: Path) -> None:
@@ -119,3 +128,5 @@ def test_list_output_is_tab_separated(capsys: pytest.CaptureFixture[str]) -> Non
     lines = capsys.readouterr().out.splitlines()
     assert len(lines) == 10
     assert lines[0].split("\t")[:3] == ["lead", "Lead", "bmad"]
+    assert lines[0].split("\t")[4] == "no"
+    assert [line.split("\t")[4] for line in lines].count("yes") == 3
