@@ -4,9 +4,9 @@ Commands:
   list <roster> [--skills-dir DIR]
       One line per agent: name, display, skill and role, separated by tabs.
       With --skills-dir, fail if an agent's skill folder is missing there.
-  render <roster> <name> <template> --chat-id ID
-      Print the template with {{name}}, {{display}}, {{skill}}, {{role}} and
-      {{chat_id}} filled in for that agent.
+  render <roster> <name> <template> --chat-id ID --project-root DIR
+      Print the template with {{name}}, {{display}}, {{skill}}, {{role}},
+      {{chat_id}} and {{project_root}} filled in for that agent.
 
 Exits 1 with a message on stderr when the roster is invalid.
 """
@@ -92,15 +92,18 @@ def check_skills(agents: list[Agent], skills_dir: Path) -> None:
         )
 
 
-def render(template: str, agent: Agent, chat_id: str) -> str:
+def render(template: str, agent: Agent, chat_id: str, project_root: str) -> str:
     if not CHAT_ID_PATTERN.match(chat_id):
         raise RosterError("chat id must be a numeric Telegram user id")
+    if not project_root.startswith("/") or any(c in project_root for c in "\n\r\t\"`$"):
+        raise RosterError("project root must be an absolute path without quotes, '$' or line breaks")
     values = {
         "name": agent.name,
         "display": agent.display,
         "skill": agent.skill,
         "role": agent.role,
         "chat_id": chat_id,
+        "project_root": project_root.rstrip("/") or "/",
     }
     result = template
     for key, value in values.items():
@@ -124,6 +127,7 @@ def main(argv: list[str]) -> int:
     render_cmd.add_argument("name")
     render_cmd.add_argument("template", type=Path)
     render_cmd.add_argument("--chat-id", required=True)
+    render_cmd.add_argument("--project-root", required=True)
 
     args = parser.parse_args(argv)
     try:
@@ -136,7 +140,7 @@ def main(argv: list[str]) -> int:
         else:
             agent = find_agent(agents, args.name)
             template = args.template.read_text(encoding="utf-8")
-            sys.stdout.write(render(template, agent, args.chat_id))
+            sys.stdout.write(render(template, agent, args.chat_id, args.project_root))
     except (RosterError, OSError) as exc:
         sys.stderr.write(f"roster: {exc}\n")
         return 1

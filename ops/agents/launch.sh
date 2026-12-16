@@ -211,7 +211,7 @@ start_one() {
 
   rules="$RUN_DIR/$name.rules.md"
   python3 "$ROSTER_PY" render "$ROSTER" "$name" "$RULES_TEMPLATE" \
-    --chat-id "$(telegram_user_id)" >"$rules"
+    --chat-id "$(telegram_user_id)" --project-root "$wt" >"$rules"
 
   script="$RUN_DIR/$name.sh"
   {

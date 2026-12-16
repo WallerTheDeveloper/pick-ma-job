@@ -146,6 +146,7 @@ def test_setup_token_start_status_stop(world: dict[str, object]) -> None:
     assert args[-1].startswith("Start now")
     rules = Path(args[args.index("--append-system-prompt-file") + 1]).read_text()
     assert "You are Lead" in rules and "412587349" in rules
+    assert f"`{{project-root}}` is `{home / 'pmj' / 'agents' / 'lead'}`" in rules
     assert (state / "statedir-lead").read_text().strip() == str(token_dir)
 
     assert wait_for(lambda: "lead       running  up" in launch(world, "status"))

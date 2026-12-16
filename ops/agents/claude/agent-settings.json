@@ -4,7 +4,8 @@
     "allow": [
       "mcp__plugin_telegram_telegram__*",
       "Bash(uv run *_bmad/scripts/*)",
-      "Bash(uv run *.claude/skills/*)"
+      "Bash(uv run *.claude/skills/*)",
+      "Bash(git rev-parse *)"
     ],
     "deny": [
       "Bash(git push*)",
