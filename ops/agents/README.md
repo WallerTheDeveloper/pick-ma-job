@@ -75,7 +75,7 @@ No secret is stored in the repo.
 | `launch.sh stop` | Stops every agent |
 | `launch.sh start` | Starts every agent that isn't running |
 
-Permission prompts are sent to that agent's Telegram chat as well, so you can approve or deny them from your phone.
+Agents run in Claude Code's default permission mode (`--permission-mode default`), so any action outside the allow list in `claude/agent-settings.json` asks you first. The prompt is also sent to that agent's Telegram chat, so you can approve or deny it from your phone.
 
 **Update to the latest `master`:** run `git -C ~/pmj/repo pull --ff-only`, then `launch.sh restart`.
 

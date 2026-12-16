@@ -218,7 +218,9 @@ start_one() {
     printf '#!/usr/bin/env bash\n'
     printf 'cd %q || exit 1\n' "$wt"
     printf 'export TELEGRAM_STATE_DIR=%q\n' "$dir"
-    printf 'exec claude --name %q --channels %q --settings %q --append-system-prompt-file %q %q\n' \
+    # Default mode: anything outside the allow list asks Daniel (relayed to Telegram),
+    # whatever default the account or user settings set.
+    printf 'exec claude --name %q --permission-mode default --channels %q --settings %q --append-system-prompt-file %q %q\n' \
       "pmj-$name" "$CHANNEL" "$SETTINGS_FILE" "$rules" "$START_PROMPT"
   } >"$script"
   chmod 700 "$script"

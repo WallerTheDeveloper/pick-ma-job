@@ -141,6 +141,7 @@ def test_setup_token_start_status_stop(world: dict[str, object]) -> None:
     assert wait_for(lambda: (state / "args-lead").exists())
     args = (state / "args-lead").read_text().splitlines()
     assert args[:2] == ["--name", "pmj-lead"]
+    assert args[args.index("--permission-mode") + 1] == "default"
     assert "--channels" in args and "plugin:telegram@claude-plugins-official" in args
     assert args[-1].startswith("Start now")
     rules = Path(args[args.index("--append-system-prompt-file") + 1]).read_text()
