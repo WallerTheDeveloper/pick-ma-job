@@ -14,7 +14,7 @@ Step 1, in place: the agents chat, read and research. Step 2 adds the ticket wor
 | sofia | `bmad-agent-po` | Sonnet | agent tickets |
 | amelia-1, amelia-2 | `bmad-agent-dev` | Opus | implementing approved tickets |
 | murat | `bmad-tea` | Sonnet | test strategy and test reviews |
-| smithy | `bmad-toolsmith` | Sonnet | new agents and skills for the team |
+| smithy | `bmad-toolsmith` | Opus | new agents and skills for the team |
 
 The roster is `agents.toml`. Every agent follows `prompts/team-rules.md`, with `prompts/rules-workflow.md` or `prompts/rules-readonly.md` for its role. Its permission rules are `claude/agent-settings.json` plus `claude/role-workflow.json` or `claude/role-readonly.json`, merged into one file at each start.
 
@@ -121,7 +121,7 @@ Every agent is also denied file edits in `~/pmj/repo`, the clone the launcher ru
 
 The team shares one Claude Pro plan, so each of these keeps turns and context small. They need Claude Code 2.1.335 or later; `launch.sh start` warns when it's older (`claude update`).
 
-- **Model per agent.** `model` in `agents.toml` is passed as `--model`: Opus for winston, amelia-1 and amelia-2, Sonnet for the rest. Sonnet 5.5's API price per token is half of Opus 5.5's ($2 and $10 against $4 and $20 per million input and output tokens). `bmad-build-auto` runs its review subagents at the session's model (its `step-04-review.md`), so the Amelias' builds stay on Opus.
+- **Model per agent.** `model` in `agents.toml` is passed as `--model`: Opus for winston, amelia-1, amelia-2 and smithy, Sonnet for the rest. Sonnet 5.5's API price per token is half of Opus 5.5's ($2 and $10 against $4 and $20 per million input and output tokens). `bmad-build-auto` runs its review subagents at the session's model (its `step-04-review.md`), so the Amelias' builds stay on Opus.
 - **No start-up turn.** An agent starts without a prompt and sends no `online` message. It loads its skill when its first message or event of a session arrives.
 - **Background features off.** `claude/agent-settings.json` sets `awaySummaryEnabled`, `promptSuggestionEnabled` and `idleCompaction` to `false`: no recap when you come back, no suggested next prompt, no compaction of an idle session. A long session still compacts automatically when its context is full.
 - **Agents run only when needed.** The dispatcher starts an agent when an event or another agent's message waits for it, or when you write to its bot while it's stopped (the bot answers `Starting <Name>.` and the agent gets your message once it runs). It stops an agent after 60 minutes without a turn (`PMJ_IDLE_STOP_MINUTES`), unless the agent owns a ticket, has events waiting, or is being cleared. A stopped agent's next session starts with an empty context.
@@ -160,7 +160,7 @@ Reading tickets runs without a prompt. Workflow agents also update tickets and c
 There are no new subscriptions: Telegram bots, BMAD and tmux are free, and the agents use the Claude Pro plan that's already paid, so this costs $0 a month. Idle sessions use no Claude usage, and a start costs none: the first turn happens only when a message or an event arrives.
 
 Claude usage, from the `/usage` screen of 2026-12-17 (FACT, from the human): 52% of the week used by day 3; by skill, `bmad-agent-dev` 12%, `bmad-agent-po` 7%, `bmad-agent-ux-designer` 5%, and `bmad-tea`, `bmad-agent-architect`, `bmad-agent-analyst`, `bmad-agent-pm` and `bmad-toolsmith` 4% each.
-- **Models (ESTIMATE).** Assumes Pro counts usage in proportion to API price, which Anthropic doesn't publish. The skills moved to Sonnet add up to 7 + 5 + 4 × 4 = 28% of the week; at half the price per token that becomes 14%, so the week's usage falls by about 14 points, plus the lead's share, which `/usage` doesn't list by skill.
+- **Models (ESTIMATE).** Assumes Pro counts usage in proportion to API price, which Anthropic doesn't publish. The skills moved to Sonnet (po, ux, tea, analyst, pm) add up to 7 + 5 + 4 × 3 = 24% of the week; at half the price per token that becomes 12%, so the week's usage falls by about 12 points, plus the lead's share, which `/usage` doesn't list by skill.
 - **Clearing (ESTIMATE).** Each turn re-reads the whole context, mostly from the cache. A turn after a clear reads about S tokens (system prompt, rules and tools) instead of S + H (the conversation so far), so a cleared agent's turns cost S / (S + H) of what they did. With S = 30K and H = 150K, that is one sixth.
 - **Start-up turns.** 10 fewer turns for each full start.
 

@@ -115,7 +115,7 @@ role = "Test architect: test strategy and test reviews on request."
 name = "smithy"
 display = "Smithy"
 skill = "bmad-toolsmith"
-model = "sonnet"
+model = "opus"
 port = 8808
 role = "Toolsmith: builds new agents and skills for the team."
 

@@ -39,11 +39,9 @@ def test_repo_roster_has_the_agreed_team() -> None:
     assert skills["murat"] == "bmad-tea"
     assert skills["smithy"] == "bmad-toolsmith"
     assert [a.name for a in agents if a.notion] == ["sofia", "amelia-1", "amelia-2"]
-    # Opus for the developers and the architect, Sonnet for the rest (thread decision, 2026-12-17).
-    assert {a.name for a in agents if a.model == "opus"} == {"winston", "amelia-1", "amelia-2"}
-    assert {a.name for a in agents if a.model == "sonnet"} == {
-        "lead", "mary", "john", "sally", "sofia", "murat", "smithy",
-    }
+    # Opus for the developers, the architect and the toolsmith, Sonnet for the rest (thread decisions, 2026-12-17).
+    assert {a.name for a in agents if a.model == "opus"} == {"winston", "amelia-1", "amelia-2", "smithy"}
+    assert {a.name for a in agents if a.model == "sonnet"} == {"lead", "mary", "john", "sally", "sofia", "murat"}
 
 
 @pytest.mark.parametrize("model", ["sonnet", "opus", "claude-sonnet-5-5", "claude-opus-5-5[1m]"])
