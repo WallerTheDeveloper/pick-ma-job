@@ -425,6 +425,8 @@ Contributions are welcome! Here's how to get involved:
 - **Murat** — test architect: test strategy and test reviews
 - **Smithy** — toolsmith: builds new agents and skills for the team
 
+Agent team setup and design: [ops/agents/README.md](ops/agents/README.md)
+
 ---
 
 ## ⚙️ Configuration Reference
