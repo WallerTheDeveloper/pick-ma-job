@@ -362,6 +362,7 @@ def test_workflow_agents_get_their_role_settings_slot_and_hook(world: dict[str, 
     perms = json.loads(settings_file.read_text())["permissions"]
     assert "Bash(git push -u origin HEAD)" in perms["allow"]
     assert f"Edit(/{slot}/**)" in perms["allow"]
+    assert f"Edit(/{repo}/**)" in perms["deny"]
     rules = Path(sofia[sofia.index("--append-system-prompt-file") + 1]).read_text()
     assert "pmj-ticket-workflow" in rules and str(slot) in rules
 

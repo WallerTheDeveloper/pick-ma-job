@@ -194,8 +194,14 @@ def render(
     return result
 
 
-def merged_settings(claude_dir: Path, agent: Agent, project_root: str, slot_dir: str) -> dict:
-    """agent-settings.json plus the agent's role file; permission lists are concatenated."""
+def merged_settings(
+    claude_dir: Path, agent: Agent, project_root: str, slot_dir: str, repo_dir: str | None = None
+) -> dict:
+    """agent-settings.json plus the agent's role file; permission lists are concatenated.
+
+    repo_dir is the clone the launcher runs from. Its launcher, hooks and credential helper
+    run with the agents' user, so no agent may edit it with its file tools.
+    """
     base = json.loads((claude_dir / "agent-settings.json").read_text(encoding="utf-8"))
     role = json.loads((claude_dir / f"role-{role_name(agent)}.json").read_text(encoding="utf-8"))
     permissions = base.setdefault("permissions", {})
@@ -205,6 +211,8 @@ def merged_settings(claude_dir: Path, agent: Agent, project_root: str, slot_dir:
         # Pre-approve file edits only in the agent's own folder and its ticket slot.
         for folder in (check_path(project_root, "project root"), check_path(slot_dir, "slot dir")):
             permissions["allow"].append(f"Edit(/{folder}/**)")
+    if repo_dir is not None:
+        permissions.setdefault("deny", []).append(f"Edit(/{check_path(repo_dir, 'repo dir')}/**)")
     return base
 
 
@@ -236,6 +244,7 @@ def main(argv: list[str]) -> int:
     settings_cmd.add_argument("--claude-dir", type=Path, required=True)
     settings_cmd.add_argument("--project-root", required=True)
     settings_cmd.add_argument("--slot-dir", required=True)
+    settings_cmd.add_argument("--repo-dir")
 
     args = parser.parse_args(argv)
     try:
@@ -260,7 +269,7 @@ def main(argv: list[str]) -> int:
             sys.stdout.write(render(template, agent, args.chat_id, args.project_root, args.slot_dir, rules))
         else:
             agent = find_agent(agents, args.name)
-            settings = merged_settings(args.claude_dir, agent, args.project_root, args.slot_dir)
+            settings = merged_settings(args.claude_dir, agent, args.project_root, args.slot_dir, args.repo_dir)
             sys.stdout.write(json.dumps(settings, indent=2) + "\n")
     except (RosterError, OSError, json.JSONDecodeError) as exc:
         sys.stderr.write(f"roster: {exc}\n")

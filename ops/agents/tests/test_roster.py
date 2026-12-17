@@ -233,6 +233,23 @@ def test_workflow_agents_may_push_and_edit_only_their_own_folders() -> None:
         assert rule not in perms["deny"]
 
 
+def test_no_agent_may_edit_the_launcher_clone(capsys: pytest.CaptureFixture[str]) -> None:
+    for name in ("amelia-1", "john"):
+        agent = roster.find_agent(roster.load_roster(ROSTER_FILE), name)
+        perms = roster.merged_settings(
+            CLAUDE_DIR, agent, f"/home/pmj/pmj/agents/{name}", f"/home/pmj/pmj/slots/{name}", "/home/pmj/pmj/repo/"
+        )["permissions"]
+        assert "Edit(//home/pmj/pmj/repo/**)" in perms["deny"]
+    assert roster.main([
+        "settings", str(ROSTER_FILE), "sofia", "--claude-dir", str(CLAUDE_DIR),
+        "--project-root", "/home/pmj/pmj/agents/sofia", "--slot-dir", "/home/pmj/pmj/slots/sofia",
+        "--repo-dir", "/home/pmj/pmj/repo",
+    ]) == 0
+    assert "Edit(//home/pmj/pmj/repo/**)" in capsys.readouterr().out
+    with pytest.raises(roster.RosterError):
+        roster.merged_settings(CLAUDE_DIR, agent, "/a", "/b", "relative/repo")
+
+
 def test_other_agents_keep_the_step_1_rules() -> None:
     perms = settings_for("john")
     for rule in ("Bash(git push*)", "Bash(gh *)", "Bash(git merge*)", "Bash(git switch*)", "Bash(git reset*)"):

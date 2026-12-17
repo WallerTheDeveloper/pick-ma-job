@@ -398,7 +398,7 @@ start_one() {
     --chat-id "$(telegram_user_id)" --project-root "$wt" --slot-dir "$slot" >"$rules"
   settings="$RUN_DIR/$name.settings.json"
   (umask 077 && python3 "$ROSTER_PY" settings "$ROSTER" "$name" --claude-dir "$CLAUDE_DIR" \
-    --project-root "$wt" --slot-dir "$slot" >"$settings")
+    --project-root "$wt" --slot-dir "$slot" --repo-dir "$REPO" >"$settings")
 
   if [[ "$github" == "yes" ]]; then
     # The dispatcher creates this agent's ticket worktrees here.
