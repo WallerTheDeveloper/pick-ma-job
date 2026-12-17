@@ -295,3 +295,59 @@ def test_notion_wrapper_reads_the_token_from_the_secrets_file(tmp_path: Path) ->
     result = wrapper()
     assert result.returncode == 0, result.stderr
     assert result.stdout.splitlines() == ["token=ntn_abc", f"arg={server}"]
+
+
+def test_workflow_agents_get_their_role_settings_slot_and_hook(world: dict[str, object]) -> None:
+    home: Path = world["home"]  # type: ignore[assignment]
+    state: Path = world["state"]  # type: ignore[assignment]
+    repo: Path = world["repo"]  # type: ignore[assignment]
+    env: dict[str, str] = world["env"]  # type: ignore[assignment]
+
+    launch(world, "setup", "--telegram-user-id", "412587349")
+    hooks_path = run(["git", "-C", str(repo), "config", "core.hooksPath"], env).strip()
+    assert hooks_path == str(repo / "ops/agents/hooks")
+    # Agent worktrees share the clone's config, so they get the hook too.
+    worktree_hooks = run(["git", "-C", str(home / "pmj/agents/lead"), "config", "core.hooksPath"], env)
+    assert worktree_hooks.strip() == hooks_path
+
+    launch(world, "set-token", "sofia", stdin="111:aaa\n")
+    launch(world, "set-token", "mary", stdin="222:bbb\n")
+    launch(world, "start", "sofia", "mary")
+    assert wait_for(lambda: (state / "args-sofia").exists() and (state / "args-mary").exists())
+
+    sofia = (state / "args-sofia").read_text().splitlines()
+    slot = home / "pmj" / "slots" / "sofia"
+    assert sofia[sofia.index("--add-dir") + 1] == str(slot)
+    assert slot.is_dir() and oct(slot.stat().st_mode & 0o777) == "0o700"
+    settings_file = Path(sofia[sofia.index("--settings") + 1])
+    assert oct(settings_file.stat().st_mode & 0o777) == "0o600"
+    perms = json.loads(settings_file.read_text())["permissions"]
+    assert "Bash(git push -u origin HEAD)" in perms["allow"]
+    assert f"Edit(/{slot}/**)" in perms["allow"]
+    rules = Path(sofia[sofia.index("--append-system-prompt-file") + 1]).read_text()
+    assert "pmj-ticket-workflow" in rules and str(slot) in rules
+
+    mary = (state / "args-mary").read_text().splitlines()
+    assert "--add-dir" not in mary
+    perms = json.loads(Path(mary[mary.index("--settings") + 1]).read_text())["permissions"]
+    assert "Bash(git push*)" in perms["deny"]
+    assert "You have no GitHub access" in Path(mary[mary.index("--append-system-prompt-file") + 1]).read_text()
+
+
+def test_a_worktree_on_its_own_pushed_branch_stays_there(world: dict[str, object]) -> None:
+    home: Path = world["home"]  # type: ignore[assignment]
+    env: dict[str, str] = world["env"]  # type: ignore[assignment]
+    launch(world, "setup", "--telegram-user-id", "1")
+    wt = home / "pmj" / "agents" / "sofia"
+
+    # Sofia's plan branch exists on origin: setup leaves her on it.
+    run(["git", "-C", str(wt), "switch", "-q", "-c", "agent/plan-landing"], env)
+    run(["git", "-C", str(wt), "commit", "-q", "--allow-empty", "-m", "plan"], env)
+    run(["git", "-C", str(wt), "-c", "core.hooksPath=/dev/null", "push", "-q", "origin", "HEAD"], env)
+    assert "sofia: worktree stays on its branch agent/plan-landing" in launch(world, "setup")
+    assert run(["git", "-C", str(wt), "branch", "--show-current"], env).strip() == "agent/plan-landing"
+
+    # Once the branch is deleted on GitHub (after its PR is merged), the next run goes back to master.
+    run(["git", "-C", str(wt), "-c", "core.hooksPath=/dev/null", "push", "-q", "origin", ":agent/plan-landing"], env)
+    launch(world, "setup")
+    assert run(["git", "-C", str(wt), "branch", "--show-current"], env).strip() == ""
