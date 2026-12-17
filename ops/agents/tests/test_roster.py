@@ -189,10 +189,11 @@ def test_launcher_window_names_are_reserved(tmp_path: Path, name: str) -> None:
         roster.load_roster(write(tmp_path, text))
 
 
-def test_repo_plans_map_landing_to_its_release_branch(capsys: pytest.CaptureFixture[str]) -> None:
-    assert roster.load_plans(ROSTER_FILE) == {"v2.0.0-landing": "release/v2.0.0"}
+def test_repo_plans_map_each_plan_to_its_release_branch(capsys: pytest.CaptureFixture[str]) -> None:
+    expected = {"v2.0.0-landing": "release/v2.0.0", "agent-test": "release/agent-test"}
+    assert roster.load_plans(ROSTER_FILE) == expected
     assert roster.main(["plans", str(ROSTER_FILE)]) == 0
-    assert capsys.readouterr().out == "v2.0.0-landing\trelease/v2.0.0\n"
+    assert capsys.readouterr().out == "".join(f"{plan}\t{branch}\n" for plan, branch in expected.items())
 
 
 @pytest.mark.parametrize(
