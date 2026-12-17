@@ -249,7 +249,7 @@ cmd_setup() {
     esac
   done
 
-  need git tmux python3 uv bun claude
+  need git tmux python3 uv bun claude gh
   [[ -d "$REPO/.git" ]] || die "no git clone at $REPO (set PMJ_REPO)"
   python3 "$ROSTER_PY" list "$ROSTER" >/dev/null || die "roster is invalid"
 
