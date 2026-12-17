@@ -51,7 +51,16 @@ No secret is stored in the repo.
    - Bun: `curl -fsSL https://bun.sh/install | bash`. Its installer adds Bun only to `~/.bashrc`, which a non-interactive shell skips. Also add `export BUN_INSTALL="$HOME/.bun"` and `export PATH="$BUN_INSTALL/bin:$PATH"` to `~/.profile`, because the launcher and the autostart task run in a login shell.
    - uv: `curl -LsSf https://astral.sh/uv/install.sh | sh`
    - Claude Code: `curl -fsSL https://claude.ai/install.sh | bash`
-   - Check that all of them work in a login shell: `bash -lc 'git --version; tmux -V; bun -v; uv --version; claude --version'`.
+   - GitHub CLI, from GitHub's own apt repository ([instructions](https://github.com/cli/cli/blob/trunk/docs/install_linux.md)), as a user with `sudo`. Not Ubuntu's `gh` package: its 2.45/2.46 versions are broken by deprecated GitHub APIs.
+     ```
+     sudo mkdir -p -m 755 /etc/apt/keyrings
+     curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg | sudo tee /etc/apt/keyrings/githubcli-archive-keyring.gpg >/dev/null
+     sudo chmod go+r /etc/apt/keyrings/githubcli-archive-keyring.gpg
+     echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" | sudo tee /etc/apt/sources.list.d/github-cli.list >/dev/null
+     sudo apt update && sudo apt install -y gh
+     ```
+     If Ubuntu's `gh` is already installed, the same commands replace it with GitHub's current version.
+   - Check that all of them work in a login shell: `bash -lc 'git --version; tmux -V; bun -v; uv --version; claude --version; gh --version'`.
 6. Clone the repo over HTTPS: `git clone https://github.com/WallerTheDeveloper/pick-ma-job.git ~/pmj/repo`. It is public, so cloning needs no credentials. Workflow agents push with the machine account's token (step 13 below).
 7. Run `cd ~/pmj/repo && claude` once. Sign in with the Claude Pro account, accept the folder trust prompt, then exit. Claude Code keys a worktree's trust on the main checkout, so this one prompt covers every agent's worktree.
 
