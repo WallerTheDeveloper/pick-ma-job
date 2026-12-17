@@ -108,6 +108,8 @@ role = "Toolsmith: builds new agents and skills for the team."
 
 [plans]
 "v2.0.0-landing" = "release/v2.0.0"
+# Test tickets for the team's end-to-end check (ops/agents/docs/). Its PRs are never merged into master.
+"agent-test" = "release/agent-test"
 
 [dispatcher]
 port = 8790
