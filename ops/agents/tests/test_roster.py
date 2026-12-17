@@ -69,9 +69,27 @@ def test_missing_field_is_refused(tmp_path: Path) -> None:
 
 
 def test_unknown_key_is_refused(tmp_path: Path) -> None:
-    text = '[[agent]]\nname = "a"\ndisplay = "A"\nskill = "s"\nrole = "r"\nport = "1"\n'
+    text = '[[agent]]\nname = "a"\ndisplay = "A"\nskill = "s"\nrole = "r"\nbot = "1"\n'
     with pytest.raises(roster.RosterError, match="unknown keys"):
         roster.load_roster(write(tmp_path, text))
+
+
+@pytest.mark.parametrize("port, message", [('"8801"', "must be a number"), ("80", "must be a number"), ("true", "must be a number")])
+def test_bad_ports_are_refused(tmp_path: Path, port: str, message: str) -> None:
+    text = f'[[agent]]\nname = "a"\ndisplay = "A"\nskill = "s"\nrole = "r"\nport = {port}\n'
+    with pytest.raises(roster.RosterError, match=message):
+        roster.load_roster(write(tmp_path, text))
+
+
+def test_duplicate_ports_are_refused(tmp_path: Path) -> None:
+    entry = '[[agent]]\nname = "{n}"\ndisplay = "A"\nskill = "s"\nrole = "r"\nport = 9000\n'
+    with pytest.raises(roster.RosterError, match="port 9000 appears twice"):
+        roster.load_roster(write(tmp_path, entry.format(n="a") + entry.format(n="b")))
+
+
+def test_repo_roster_ports_are_unique_and_set() -> None:
+    ports = [a.port for a in roster.load_roster(ROSTER_FILE)]
+    assert None not in ports and len(set(ports)) == 10
 
 
 def test_tab_in_value_is_refused(tmp_path: Path) -> None:

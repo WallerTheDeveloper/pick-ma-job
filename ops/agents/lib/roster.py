@@ -34,6 +34,7 @@ NAME_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
 CHAT_ID_PATTERN = re.compile(r"^[0-9]{1,20}$")
 FIELDS = ("name", "display", "skill", "role")
 FLAGS = ("notion", "github")
+OPTIONAL_INTS = ("port",)
 PLAN_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 RELEASE_PATTERN = re.compile(r"^release/[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
@@ -50,6 +51,7 @@ class Agent:
     role: str
     notion: bool = False
     github: bool = False
+    port: int | None = None
 
 
 def load_roster(path: Path) -> list[Agent]:
@@ -65,6 +67,7 @@ def load_roster(path: Path) -> list[Agent]:
 
     agents: list[Agent] = []
     seen: set[str] = set()
+    ports: set[int] = set()
     for index, entry in enumerate(entries, start=1):
         if not isinstance(entry, dict):
             raise RosterError(f"agent #{index} is not a table")
@@ -76,7 +79,7 @@ def load_roster(path: Path) -> list[Agent]:
             if "\t" in value or "\n" in value or "\r" in value:
                 raise RosterError(f"agent #{index}: '{field}' must not contain tabs or line breaks")
             values[field] = value.strip()
-        unknown = set(entry) - set(FIELDS) - set(FLAGS)
+        unknown = set(entry) - set(FIELDS) - set(FLAGS) - set(OPTIONAL_INTS)
         if unknown:
             raise RosterError(f"agent #{index}: unknown keys {sorted(unknown)}")
         flags: dict[str, bool] = {}
@@ -94,7 +97,14 @@ def load_roster(path: Path) -> list[Agent]:
         if values["name"] in seen:
             raise RosterError(f"agent name '{values['name']}' appears twice")
         seen.add(values["name"])
-        agents.append(Agent(**values, **flags))
+        port = entry.get("port")
+        if port is not None and (isinstance(port, bool) or not isinstance(port, int) or not 1024 <= port <= 65535):
+            raise RosterError(f"agent #{index}: 'port' must be a number from 1024 to 65535")
+        if port is not None and port in ports:
+            raise RosterError(f"port {port} appears twice")
+        if port is not None:
+            ports.add(port)
+        agents.append(Agent(**values, **flags, port=port))
     return agents
 
 

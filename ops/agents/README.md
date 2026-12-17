@@ -2,7 +2,7 @@
 
 Ten BMAD agents run on a Windows PC, inside WSL2. Each agent is its own Claude Code session in a tmux window, works in its own git worktree, and talks to its human through its own Telegram bot in a private chat. The human gives the work and approves anything outside the agents' allow list.
 
-Step 1, in place: the agents chat, read and research. Step 2 adds the ticket workflow, see "Workflow agents" below. The dispatcher that polls Notion and GitHub and starts the work isn't built yet. The design is in the project's `knowledge/claude/tasks/agent-team/PLAN.md`.
+Step 1, in place: the agents chat, read and research. Step 2 adds the ticket workflow, see "Workflow agents" below, and `dispatcher/`, which polls Notion and GitHub and starts the work. The launcher doesn't run the dispatcher yet. The design is in the project's `knowledge/claude/tasks/agent-team/PLAN.md`.
 
 | Agent | BMAD skill | Ask it for |
 |---|---|---|
@@ -30,7 +30,8 @@ The roster is `agents.toml`. Every agent follows `prompts/team-rules.md`, with `
 | `~/.config/pmj-agents/telegram-user-id` | The human's numeric Telegram user ID: the only account the bots accept. |
 | `~/.config/pmj-agents/telegram/<name>/` | The agent's bot token (`.env`), allowlist (`access.json`) and `bot.pid`. Mode 700, and 600 for files. |
 | `~/.config/pmj-agents/run/` | Each agent's rendered rules, merged settings, start script and, for agents with Notion tools, MCP config. |
-| `~/.config/pmj-agents/.env` | Shared secrets, such as `NOTION_TOKEN`. Mode 600. |
+| `~/.config/pmj-agents/.env` | Shared secrets: `NOTION_TOKEN`, and `GH_TOKEN` for the dispatcher. Mode 600. |
+| `~/.local/state/pmj-agents/state.json` | The dispatcher's state: queue, slot assignments, undelivered events. Mode 600. |
 
 No secret is stored in the repo.
 
@@ -97,6 +98,7 @@ Agents with `github = true` in `agents.toml` (Sofia and both Amelias) follow `.c
 - **Pre-push hook.** `launch.sh setup` sets `core.hooksPath` of `~/pmj/repo` to `hooks/`, so every agent worktree runs `hooks/pre-push`. It refuses a push unless the current branch is `agent/pmj-<n>-<slug>` or `agent/plan-<slug>` and the push goes to that same branch without deleting or rewriting it. GitHub's rulesets (T03) enforce the same on the server.
 - **Slots.** Each workflow agent also gets `~/pmj/slots/<name>` as a working directory (`--add-dir`), where the dispatcher puts its ticket worktrees.
 - **Sofia's plan branch** stays checked out across restarts while it exists on GitHub. Delete it on GitHub after its PR is merged, and her next start returns her worktree to `master`.
+- **Dispatcher.** `dispatcher/` polls Notion and GitHub every 60 seconds, starts Approved tickets on a free Amelia once their dependencies are Done and their Touches are free, and sends the other ticket events. It reverts Approved, Changes Requested and Not Approved After PR when anyone but the human sets them. See `dispatcher/README.md`.
 
 ## Notion
 
@@ -116,3 +118,5 @@ Reading tickets runs without a prompt. Workflow agents also update tickets and c
 ## Cost (ESTIMATE)
 
 There are no new subscriptions: Telegram bots, BMAD and tmux are free, and the agents use the Claude Pro plan that's already paid. Idle sessions use no Claude usage. Every start costs each agent one short turn (loading its skill and sending one message), so 10 turns per full start, all from Pro's shared limits.
+
+The dispatcher uses no Claude usage and calls only free API tiers, so it adds $0 a month; its call volume is in `dispatcher/README.md`.
