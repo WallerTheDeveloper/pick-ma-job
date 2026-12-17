@@ -2,7 +2,8 @@
 # Pick Ma Job agent team launcher. Runs in WSL as the agent user (see README.md).
 #
 #   launch.sh setup [--telegram-user-id ID]   check tools, store the human's Telegram id,
-#                                             install the Telegram plugin, create worktrees
+#                                             install the Telegram plugin and Notion's MCP
+#                                             server, create worktrees
 #   launch.sh set-token <name>                store an agent's bot token (input hidden)
 #   launch.sh start [--hold] [name...]        start agents (all by default) in tmux
 #   launch.sh stop [name...]                  stop agents (all by default)
@@ -30,6 +31,9 @@ USER_ID_FILE="$CONFIG_DIR/telegram-user-id"
 ROSTER_PY="$SCRIPT_DIR/lib/roster.py"
 RULES_TEMPLATE="$SCRIPT_DIR/prompts/team-rules.md"
 SETTINGS_FILE="$SCRIPT_DIR/claude/agent-settings.json"
+ENV_FILE="$CONFIG_DIR/.env"
+NOTION_DIR="$SCRIPT_DIR/notion-mcp"
+NOTION_SERVER="$NOTION_DIR/node_modules/@notionhq/notion-mcp-server/bin/cli.mjs"
 START_PROMPT='Start now: follow the steps under "On every start" in your team rules.'
 
 die() { printf 'launch.sh: %s\n' "$*" >&2; exit 1; }
@@ -42,7 +46,7 @@ need() {
   done
 }
 
-# Roster lines: name<TAB>display<TAB>skill<TAB>role
+# Roster lines: name<TAB>display<TAB>skill<TAB>role<TAB>notion (yes|no)
 roster_lines() { python3 "$ROSTER_PY" list "$ROSTER"; }
 
 roster_line() {
@@ -108,6 +112,31 @@ bot_state() {
   fi
 }
 
+has_notion_token() { grep -q '^NOTION_TOKEN=.' "$ENV_FILE" 2>/dev/null; }
+
+# on | off (the agent has notion = true, but no token or no server yet) | - (not in its roster entry)
+notion_state() {
+  local line notion
+  line="$(roster_line "$1")"
+  IFS=$'\t' read -r _ _ _ _ notion <<<"$line"
+  if [[ "$notion" != "yes" ]]; then
+    printf -- '-'
+  elif has_notion_token && [[ -f "$NOTION_SERVER" ]]; then
+    printf 'on'
+  else
+    printf 'off'
+  fi
+}
+
+# MCP config that starts Notion's MCP server through notion-mcp/run.sh, which reads the token.
+write_notion_mcp_config() {
+  (umask 077 && python3 -c '
+import json, sys
+server = {"command": "bash", "args": [sys.argv[1]], "env": {"PMJ_CONFIG_DIR": sys.argv[2]}}
+json.dump({"mcpServers": {"notion": server}}, sys.stdout, indent=2)
+' "$NOTION_DIR/run.sh" "$CONFIG_DIR" >"$1")
+}
+
 ensure_worktree() {
   local name="$1" wt="$AGENTS_DIR/$1"
   if [[ ! -e "$wt" ]]; then
@@ -148,6 +177,10 @@ cmd_setup() {
     say "Stored your Telegram user id."
   fi
 
+  (cd "$NOTION_DIR" && bun install --frozen-lockfile --silent) \
+    || die "could not install Notion's MCP server in $NOTION_DIR"
+  say "Notion MCP server installed."
+
   if claude plugin list 2>/dev/null | grep -q "$PLUGIN"; then
     say "Telegram plugin already installed."
   else
@@ -185,9 +218,10 @@ cmd_set_token() {
 }
 
 start_one() {
-  local name="$1" skill line wt dir rules script state
+  local name="$1" skill line wt dir rules script state mcp
+  local -a mcp_args=() claude_cmd=()
   line="$(roster_line "$name")"
-  IFS=$'\t' read -r name _ skill _ <<<"$line"
+  IFS=$'\t' read -r name _ skill _ _ <<<"$line"
 
   state="$(window_state "$name")"
   if [[ "$state" == "running" ]]; then
@@ -213,15 +247,28 @@ start_one() {
   python3 "$ROSTER_PY" render "$ROSTER" "$name" "$RULES_TEMPLATE" \
     --chat-id "$(telegram_user_id)" --project-root "$wt" >"$rules"
 
+  case "$(notion_state "$name")" in
+    on)
+      mcp="$RUN_DIR/$name.mcp.json"
+      write_notion_mcp_config "$mcp"
+      mcp_args=(--mcp-config "$mcp")
+      ;;
+    off) say "$name: starting without Notion tools (needs NOTION_TOKEN in $ENV_FILE and launch.sh setup)" ;;
+  esac
+
+  # Default mode: anything outside the allow list asks the human (relayed to Telegram),
+  # whatever default the account or user settings set. --mcp-config takes several values,
+  # so a flag must follow it.
+  claude_cmd=(claude --name "pmj-$name" --permission-mode default --channels "$CHANNEL"
+    --settings "$SETTINGS_FILE" "${mcp_args[@]}" --append-system-prompt-file "$rules" "$START_PROMPT")
   script="$RUN_DIR/$name.sh"
   {
     printf '#!/usr/bin/env bash\n'
     printf 'cd %q || exit 1\n' "$wt"
     printf 'export TELEGRAM_STATE_DIR=%q\n' "$dir"
-    # Default mode: anything outside the allow list asks the human (relayed to Telegram),
-    # whatever default the account or user settings set.
-    printf 'exec claude --name %q --permission-mode default --channels %q --settings %q --append-system-prompt-file %q %q\n' \
-      "pmj-$name" "$CHANNEL" "$SETTINGS_FILE" "$rules" "$START_PROMPT"
+    printf 'exec'
+    printf ' %q' "${claude_cmd[@]}"
+    printf '\n'
   } >"$script"
   chmod 700 "$script"
 
@@ -293,11 +340,12 @@ cmd_status() {
   need tmux python3
   local name token
   resolve_targets
-  printf '%-10s %-8s %-5s %s\n' AGENT WINDOW BOT TOKEN
+  printf '%-10s %-8s %-5s %-6s %s\n' AGENT WINDOW BOT TOKEN NOTION
   for name in "${TARGETS[@]}"; do
     token="no"
     [[ -s "$TG_DIR/$name/.env" ]] && token="yes"
-    printf '%-10s %-8s %-5s %s\n' "$name" "$(window_state "$name")" "$(bot_state "$name")" "$token"
+    printf '%-10s %-8s %-5s %-6s %s\n' "$name" "$(window_state "$name")" "$(bot_state "$name")" "$token" \
+      "$(notion_state "$name")"
   done
 }
 
