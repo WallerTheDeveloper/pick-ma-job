@@ -613,8 +613,8 @@ describe('sessions', () => {
     await dispatcher.addBacklog('winston', 'Compare cache stores', 'Redis or SQLite: undecided.')
     expect(world.drafts).toEqual([{ title: 'Compare cache stores', body: 'Redis or SQLite: undecided.\n\nAdded as backlog by Winston (winston).' }])
     await dispatcher.maintain()
-    expect(world.control).toEqual([]) // idle for less than 5 seconds
-    world.later(6_000)
+    expect(world.control).toEqual([]) // idle for less than a second
+    world.later(1_500)
     await dispatcher.maintain()
     expect(world.control).toEqual(['clear amelia-1', 'clear winston'])
     expect(types('amelia-1')).not.toContain('ticket_approved PMJ-2')
@@ -672,22 +672,70 @@ describe('sessions', () => {
     expect(world.state.clears).toEqual({})
   })
 
-  test('/clear from Telegram waits for the turn to end; a stopped agent needs no clear', async () => {
+  test('/clear from Telegram lands a second after the turn ends, and the human hears when it is done', async () => {
     managed(['lead', 'mary'])
     await seeded()
+    expect(dispatcher.hasPendingClears()).toBe(false)
     world.activity.set('mary', { state: 'busy', at: world.time })
     await dispatcher.clearRequest('mary')
-    await dispatcher.clearRequest('john')
-    world.later(MINUTE)
-    await dispatcher.maintain()
+    expect(dispatcher.hasPendingClears()).toBe(true)
+    world.later(1_000)
+    await dispatcher.clearTick()
     expect(world.control).toEqual([])
-    expect(world.state.clears.john).toBeUndefined()
     world.turn('mary')
-    world.later(6_000)
-    await dispatcher.maintain()
+    world.later(500)
+    await dispatcher.clearTick()
+    expect(world.control).toEqual([])
+    world.later(600)
+    await dispatcher.clearTick()
     expect(world.control).toEqual(['clear mary'])
-    await dispatcher.maintain()
+    expect(world.told).toEqual([])
+    world.later(1_000)
+    await dispatcher.clearTick()
     expect(world.state.clears).toEqual({})
+    expect(dispatcher.hasPendingClears()).toBe(false)
+    expect(world.told).toEqual([{ agent: 'mary', text: 'Context cleared. Mary starts fresh from your next message.' }])
+    // The clear doesn't wait for maintain(), which doesn't run in this test.
+    expect(world.polled).toEqual([])
+  })
+
+  test("/clear for a stopped agent is answered at once; one that doesn't take is reported to the human", async () => {
+    managed(['lead', 'mary'])
+    await seeded()
+    await dispatcher.clearRequest('john')
+    await dispatcher.clearTick()
+    expect(world.state.clears.john).toBeUndefined()
+    expect(world.told).toEqual([{ agent: 'john', text: 'Context cleared. John starts fresh from your next message.' }])
+
+    world.clearTakes = false
+    await dispatcher.clearRequest('mary')
+    world.later(1_000)
+    world.turn('mary')
+    world.later(1_500)
+    await dispatcher.clearTick()
+    world.later(61_000)
+    await dispatcher.clearTick()
+    expect(world.told.at(-1)).toEqual({
+      agent: 'mary',
+      text: "The clear didn't take effect. Check Mary's window on the PC: launch.sh attach.",
+    })
+  })
+
+  test('a clear after a ticket tells the human nothing', async () => {
+    managed(['lead', 'amelia-1'])
+    await seeded(ticket('p1', 1))
+    world.status('p1', 'Approved')
+    await dispatcher.tick()
+    world.status('p1', 'Done', 'bot')
+    await dispatcher.tick()
+    world.later(MINUTE)
+    world.turn('amelia-1')
+    world.later(1_500)
+    await dispatcher.clearTick()
+    await dispatcher.clearTick()
+    expect(world.control).toEqual(['clear amelia-1'])
+    expect(world.state.clears).toEqual({})
+    expect(world.told).toEqual([])
   })
 
   test('without session control, a clear request is refused', async () => {

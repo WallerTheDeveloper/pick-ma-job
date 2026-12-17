@@ -24,6 +24,8 @@ export type ClearRequest = {
   holdFrom: number
   /** When /clear was typed; null until then. */
   typedAt: string | null
+  /** Tell the human through the agent's bot once the clear is done (they sent /clear). */
+  tell?: boolean
 }
 
 export type State = {
