@@ -10,6 +10,7 @@
   <img src="https://img.shields.io/badge/postgresql-14+-4169E1?style=for-the-badge&logo=postgresql&logoColor=white" alt="PostgreSQL 14+">
   <img src="https://img.shields.io/badge/license-MIT-green?style=for-the-badge" alt="MIT License">
   <img src="https://img.shields.io/badge/status-active-success?style=for-the-badge" alt="Active">
+  <img src="https://img.shields.io/badge/built%20with-agent%20team-8A2BE2?style=for-the-badge" alt="Built with agent team">
 </p>
 
 ---
