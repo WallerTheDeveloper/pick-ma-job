@@ -1,21 +1,50 @@
 // One poll ("tick"): read the board, act on the human's status changes, start queued tickets,
 // read the agents' PRs, then deliver events. All state changes happen inside `serialize`.
+//
+// With a ControlPort, the dispatcher also runs the agents' sessions ("maintain", every few
+// seconds): it starts an agent when an event or a Telegram message waits for it, types /clear
+// into a session when its ticket is Done or Dropped or when asked to, and stops agents that have
+// been idle for a while.
 
 import { join } from 'node:path'
+import type { ControlPort } from './control.ts'
 import type { Feedback, PullRequest } from './github.ts'
 import { humanFeedback } from './github.ts'
-import { ACTIVE, branchFor, checkStart, decide, ticketRef, type Action, type Editor, type Ticket } from './rules.ts'
+import {
+  ACTIVE,
+  branchFor,
+  checkStart,
+  decide,
+  ticketRef,
+  type Action,
+  type Assignment,
+  type Editor,
+  type Ticket,
+} from './rules.ts'
 import type { AgentEvent, State } from './state.ts'
 import type { TicketPage } from './notion.ts'
+import type { TelegramPort } from './telegram.ts'
 
 const MAX_EVENT_TEXT = 15_000
 const MAX_ITEM_TEXT = 2_000
+/** A session must have been idle this long before /clear is typed into it. */
+const CLEAR_QUIET_MS = 5_000
+/** An event that started no turn in this long doesn't hold up a clear any more. */
+const CLEAR_NO_TURN_MS = 10 * 60_000
+/** How long the session has to confirm a typed /clear. */
+const CLEAR_CONFIRM_MS = 60_000
+/** Between two attempts to start the same agent. */
+const START_RETRY_MS = 2 * 60_000
+/** Between two log lines about the same trouble. */
+const QUIET_LOG_MS = 10 * 60_000
 
 export type NotionPort = {
   tickets(dataSource: string): Promise<TicketPage[]>
   editorOf(userId: string | null): Promise<Editor>
   setStatus(pageId: string, status: string): Promise<void>
   comment(pageId: string, text: string): Promise<void>
+  /** Creates an Agent ticket in Draft; resolves with its URL. */
+  createDraft(dataSource: string, title: string, body: string): Promise<string>
 }
 export type GitHubPort = {
   login(): Promise<string>
@@ -48,6 +77,14 @@ export type DispatcherOptions = {
   save: (state: State) => void
   log: (line: string) => void
   now?: () => Date
+  /** Starts, clears and stops sessions. Without it, the dispatcher only delivers events. */
+  control?: ControlPort
+  /** Looks at stopped agents' bots for the human's messages. Needs control. */
+  telegram?: TelegramPort
+  /** The agents whose sessions the dispatcher runs: roster name -> display name. */
+  agents?: Record<string, string>
+  /** Stops an agent idle this long. 0: never. Default 60 minutes. */
+  idleStopMs?: number
 }
 
 function message(err: unknown): string {
@@ -59,13 +96,52 @@ export class Dispatcher {
   private tickets = new Map<string, Ticket>()
   private lock: Promise<unknown> = Promise.resolve()
   lastTick: string | null = null
+  /** tmux windows that ran at the last look. */
+  private running = new Set<string>()
+  /** Agents being started now. */
+  private starting = new Set<string>()
+  private lastStartTry = new Map<string, number>()
+  /** Agents whose last start failed: they don't count as free developer slots. */
+  private startFailed = new Set<string>()
+  /** Agent -> the Telegram update the human was last told "Starting" about. */
+  private wakeTold = new Map<string, number>()
+  private quietLogs = new Map<string, number>()
+  /** Starts run one at a time, outside the lock: one can take minutes. */
+  private startChain: Promise<unknown> = Promise.resolve()
+  private inflight = new Set<Promise<unknown>>()
 
   constructor(private readonly o: DispatcherOptions) {
     this.state = o.state
   }
 
+  private clock(): number {
+    return (this.o.now ?? (() => new Date()))().getTime()
+  }
+
   private now(): string {
-    return (this.o.now ?? (() => new Date()))().toISOString()
+    return new Date(this.clock()).toISOString()
+  }
+
+  /** Whether the dispatcher runs this agent's session. */
+  private managed(agent: string): boolean {
+    return this.o.control !== undefined && this.o.agents !== undefined && Object.hasOwn(this.o.agents, agent)
+  }
+
+  private display(agent: string): string {
+    return this.o.agents?.[agent] ?? agent
+  }
+
+  /** Logs a line at most once every QUIET_LOG_MS per key. */
+  private quiet(key: string, line: string): void {
+    const last = this.quietLogs.get(key)
+    if (last !== undefined && this.clock() - last < QUIET_LOG_MS) return
+    this.quietLogs.set(key, this.clock())
+    this.o.log(line)
+  }
+
+  /** Resolves once every background start has finished. */
+  async settled(): Promise<void> {
+    while (this.inflight.size > 0) await Promise.all([...this.inflight])
   }
 
   /** Runs `fn` after every earlier call has finished, so ticks and messages never interleave. */
@@ -77,6 +153,7 @@ export class Dispatcher {
 
   tick(): Promise<void> {
     return this.serialize(async () => {
+      await this.refreshRunning()
       let boardRead = false
       try {
         await this.pollNotion()
@@ -105,6 +182,7 @@ export class Dispatcher {
   /** Queues an agent's message to another agent and tries to deliver it at once. */
   agentMessage(from: string, to: string, text: string): Promise<'delivered' | 'queued'> {
     return this.serialize(async () => {
+      this.involve(from, to)
       const id = this.send(to, { type: 'agent_message', text, meta: { from } })
       await this.flush(to)
       this.o.save(this.state)
@@ -162,6 +240,7 @@ export class Dispatcher {
         delete state.assignments[id]
         delete state.seenFeedback[id]
       }
+      delete state.involved[id]
     }
   }
 
@@ -199,6 +278,7 @@ export class Dispatcher {
         delete state.assignments[ticket.id]
         delete state.seenFeedback[ticket.id]
         this.o.log(`${ref}: ${assignment.agent} is free again`)
+        this.clearAfterTicket(ticket, assignment)
         return
       case 'send': {
         if (action.to === 'po') {
@@ -244,9 +324,20 @@ export class Dispatcher {
     const busy = new Set(Object.values(assignments).map((a) => a.agent))
     const idle = this.o.developers.filter((name) => !busy.has(name))
     const free: string[] = []
-    for (const name of idle) if (await this.o.transport.isUp(name)) free.push(name)
+    // Stopped slots come after running ones; the dispatcher starts one when its ticket_approved waits.
+    const startable: string[] = []
+    for (const name of idle) {
+      if (await this.o.transport.isUp(name)) free.push(name)
+      else if (this.managed(name) && !this.startFailed.has(name)) startable.push(name)
+    }
+    free.push(...startable)
     // A slot that is idle but not running makes "busy" the wrong reason to give.
-    const noSlot = free.length < idle.length ? 'no free developer slot is running' : 'every developer slot is busy'
+    const noSlot =
+      free.length < idle.length
+        ? this.o.control
+          ? 'no free developer slot could be started'
+          : 'no free developer slot is running'
+        : 'every developer slot is busy'
 
     for (const entry of [...state.queue]) {
       const ticket = this.tickets.get(entry.page)
@@ -350,6 +441,269 @@ export class Dispatcher {
     }
   }
 
+  // ---- Sessions: start, clear, stop ----
+
+  /**
+   * Runs between ticks, every few seconds: delivers events, types /clear where one waits, stops
+   * idle agents and starts stopped agents that their human wrote to.
+   */
+  maintain(): Promise<void> {
+    return this.serialize(async () => {
+      if (!(await this.refreshRunning())) return
+      await this.flush()
+      if (await this.processClears()) await this.flush()
+      await this.stopIdle()
+      await this.wake()
+      this.o.save(this.state)
+    })
+  }
+
+  /** An agent asks for its own context to be cleared, because its human sent /clear. */
+  clearRequest(agent: string): Promise<'accepted' | 'unavailable'> {
+    return this.serialize(async () => {
+      if (!this.managed(agent)) return 'unavailable'
+      this.requestClear(agent, 'its human sent /clear')
+      this.o.save(this.state)
+      return 'accepted'
+    })
+  }
+
+  /** Adds unfinished work as an Agent ticket in Draft. Resolves with the page's URL. */
+  async addBacklog(from: string, title: string, text: string): Promise<string> {
+    const body = `${text}\n\nAdded as backlog by ${this.display(from)} (${from}).`
+    const url = await this.o.notion.createDraft(this.o.dataSource, title, body)
+    this.o.log(`${from} added backlog "${title}": ${url}`)
+    return url
+  }
+
+  private async refreshRunning(): Promise<boolean> {
+    if (!this.o.control) return false
+    try {
+      this.running = await this.o.control.running()
+      return true
+    } catch (err) {
+      this.quiet('running', `reading which agents run failed: ${message(err)}`)
+      return false
+    }
+  }
+
+  /** Records that two agents talked while one of them owned a ticket. */
+  private involve(a: string, b: string): void {
+    for (const [page, assignment] of Object.entries(this.state.assignments)) {
+      const other = assignment.agent === a ? b : assignment.agent === b ? a : null
+      if (other === null) continue
+      const list = (this.state.involved[page] ??= [])
+      if (!list.includes(other)) list.push(other)
+    }
+  }
+
+  /**
+   * After Done or Dropped: the owner and the agents it messaged with while it held the ticket
+   * save unfinished work as backlog, then their contexts are cleared. An agent that still works
+   * on another ticket keeps its context.
+   */
+  private clearAfterTicket(ticket: Ticket, assignment: Assignment): void {
+    const { state } = this
+    const ref = ticketRef(ticket)
+    const owner = assignment.agent
+    const involved = (state.involved[ticket.id] ?? []).filter((agent) => agent !== owner)
+    delete state.involved[ticket.id]
+    if (!this.o.control) return
+    const owners = new Set(Object.values(state.assignments).map((a) => a.agent))
+    const onOtherTickets = new Set(Object.values(state.involved).flat())
+    const status = ticket.status ?? 'closed'
+    for (const agent of [owner, ...involved]) {
+      if (!this.managed(agent) || !(this.running.has(agent) || this.starting.has(agent))) continue
+      if (agent !== owner && (owners.has(agent) || onOtherTickets.has(agent))) {
+        this.o.log(`${ref}: ${agent} still works on another ticket, so its context stays`)
+        continue
+      }
+      const why =
+        agent === owner
+          ? `${ref} is ${status}.`
+          : `${ref} is ${status}. You worked with ${this.display(owner)} on it, so your context is cleared too.`
+      this.send(agent, {
+        type: 'prepare_clear',
+        ticket: ref,
+        text:
+          `${why} Before that, add each piece of unfinished work from this conversation that isn't on the board yet, ` +
+          `about ${ref} or anything else, with add_backlog. Don't start new work and don't ask your human. ` +
+          'The dispatcher clears your context once this turn ends.',
+        meta: { page: ticket.id },
+      })
+      this.requestClear(agent, `${ref} is ${status}`)
+    }
+  }
+
+  /** Events queued from now on wait until the clear is done. */
+  private requestClear(agent: string, reason: string): void {
+    const existing = this.state.clears[agent]
+    if (existing && existing.typedAt === null) {
+      existing.holdFrom = this.state.nextId
+      return
+    }
+    this.state.clears[agent] = { reason, requestedAt: this.now(), holdFrom: this.state.nextId, typedAt: null }
+    this.o.log(`${agent}: context to be cleared (${reason})`)
+  }
+
+  /** Types /clear into idle sessions that wait for one and checks that it took. True when one finished. */
+  private async processClears(): Promise<boolean> {
+    const control = this.o.control!
+    const { state } = this
+    const now = this.clock()
+    let finished = false
+    const done = (agent: string, line: string): void => {
+      delete state.clears[agent]
+      finished = true
+      this.o.log(line)
+    }
+    for (const [agent, request] of Object.entries(state.clears)) {
+      if (this.starting.has(agent)) continue
+      if (!this.running.has(agent)) {
+        done(agent, `${agent} isn't running, so its next session starts with a fresh context anyway`)
+        continue
+      }
+      const activity = control.activity(agent)
+      if (request.typedAt !== null) {
+        const typedAt = Date.parse(request.typedAt)
+        if (activity?.state === 'cleared' && activity.at >= typedAt) {
+          done(agent, `${agent}: context cleared (${request.reason})`)
+        } else if (now - typedAt > CLEAR_CONFIRM_MS) {
+          done(agent, `${agent}: /clear not confirmed`)
+          this.alert(
+            `/clear was typed into ${agent}'s session (${request.reason}), but the session didn't confirm it within a minute. Check its window: launch.sh attach.`,
+          )
+        }
+        continue
+      }
+      // Events queued before the request go first, and the turn they start must have ended.
+      if (state.outbox.some((entry) => entry.agent === agent && entry.id < request.holdFrom)) continue
+      const since = Math.max(Date.parse(request.requestedAt), Date.parse(state.lastDelivered[agent] ?? '') || 0)
+      if (activity?.state === 'cleared' && activity.at > since) {
+        done(agent, `${agent}: context already cleared (${request.reason})`)
+        continue
+      }
+      const turnEnded = activity !== null && activity.state !== 'busy' && activity.at > since
+      if (activity?.state === 'busy' || (!turnEnded && now - since < CLEAR_NO_TURN_MS)) continue
+      if (activity !== null && now - activity.at < CLEAR_QUIET_MS) continue
+      try {
+        await control.clear(agent)
+        request.typedAt = this.now()
+        this.o.log(`${agent}: typed /clear (${request.reason})`)
+      } catch (err) {
+        this.quiet(`clear-${agent}`, `typing /clear into ${agent} failed: ${message(err)}`)
+      }
+    }
+    return finished
+  }
+
+  /** Stops agents idle for idleStopMs. Never a ticket's owner, or an agent with work waiting. */
+  private async stopIdle(): Promise<void> {
+    const control = this.o.control!
+    const limit = this.o.idleStopMs ?? 60 * 60_000
+    if (limit <= 0) return
+    const owners = new Set(Object.values(this.state.assignments).map((a) => a.agent))
+    const now = this.clock()
+    for (const agent of [...this.running]) {
+      if (!this.managed(agent) || owners.has(agent) || this.starting.has(agent) || this.state.clears[agent]) continue
+      if (this.state.outbox.some((entry) => entry.agent === agent)) continue
+      const activity = control.activity(agent)
+      if (!activity || activity.state === 'busy') continue
+      const since = Math.max(activity.at, Date.parse(this.state.lastDelivered[agent] ?? '') || 0)
+      if (now - since < limit) continue
+      try {
+        await control.stop(agent)
+        this.running.delete(agent)
+        this.o.log(`${agent}: stopped after ${Math.round((now - since) / 60_000)} minutes idle`)
+      } catch (err) {
+        this.quiet(`stop-${agent}`, `stopping ${agent} failed: ${message(err)}`)
+      }
+    }
+  }
+
+  /**
+   * Looks at stopped agents' bots. A message from the human starts the agent, whose Telegram
+   * plugin then receives it. A lone /clear needs no session: it is answered and dropped.
+   */
+  private async wake(): Promise<void> {
+    const telegram = this.o.telegram
+    if (!telegram || !this.o.agents) return
+    for (const agent of Object.keys(this.o.agents)) {
+      if (!this.managed(agent) || this.running.has(agent) || this.starting.has(agent)) continue
+      try {
+        const pending = await telegram.pending(agent)
+        if (!pending) continue
+        if (pending.fromHuman === 0) {
+          // Only strangers wrote; the agent's plugin would drop these too.
+          await telegram.confirm(agent, pending.lastId)
+          continue
+        }
+        if (pending.onlyClear) {
+          await telegram.confirm(agent, pending.lastId)
+          await telegram.tell(agent, `${this.display(agent)} isn't running, so its next conversation starts with a fresh context anyway.`)
+          continue
+        }
+        if (this.wakeTold.get(agent) !== pending.lastId) {
+          this.wakeTold.set(agent, pending.lastId)
+          await telegram.tell(agent, `Starting ${this.display(agent)}. It answers in a minute or so.`)
+        }
+      } catch (err) {
+        this.quiet(`telegram-${agent}`, `reading ${agent}'s Telegram bot failed: ${message(err)}`)
+        continue
+      }
+      this.ensureStarted(agent, 'its human wrote to it in Telegram', true)
+    }
+  }
+
+  /** Starts a stopped agent in the background, at most once every START_RETRY_MS. */
+  private ensureStarted(agent: string, why: string, fromTelegram = false): void {
+    const control = this.o.control
+    if (!control || !this.managed(agent) || this.running.has(agent) || this.starting.has(agent)) return
+    const last = this.lastStartTry.get(agent)
+    if (last !== undefined && this.clock() - last < START_RETRY_MS) return
+    this.lastStartTry.set(agent, this.clock())
+    this.starting.add(agent)
+    this.o.log(`starting ${agent}: ${why}`)
+    const job = this.startChain.then(async () => {
+      let failure: string | null = null
+      try {
+        const output = await control.start(agent)
+        if (!(await control.running()).has(agent)) {
+          failure = output.split('\n').filter((line) => line.startsWith(`${agent}:`)).join(' ') || 'launch.sh did not start it'
+        }
+      } catch (err) {
+        failure = message(err)
+      }
+      await this.serialize(async () => {
+        this.starting.delete(agent)
+        if (failure === null) {
+          this.running.add(agent)
+          this.startFailed.delete(agent)
+          this.o.log(`${agent}: started`)
+          return
+        }
+        this.o.log(`${agent}: start failed: ${failure}`)
+        if (!this.startFailed.has(agent)) {
+          this.startFailed.add(agent)
+          if (agent !== this.o.lead) this.alert(`${agent} could not be started: ${failure}. Run launch.sh status on the PC.`)
+        }
+        if (fromTelegram) {
+          try {
+            await this.o.telegram?.tell(agent, `${this.display(agent)} could not start. Run launch.sh status on the PC.`)
+          } catch (err) {
+            this.o.log(`telling the human through ${agent}'s bot failed: ${message(err)}`)
+          }
+        }
+        this.o.save(this.state)
+      })
+    })
+    this.startChain = job.catch(() => undefined)
+    const tracked: Promise<unknown> = job
+      .catch((err) => this.o.log(`starting ${agent} failed: ${message(err)}`))
+      .finally(() => this.inflight.delete(tracked))
+    this.inflight.add(tracked)
+  }
+
   // ---- Events ----
 
   private send(agent: string, event: AgentEvent): number {
@@ -363,17 +717,24 @@ export class Dispatcher {
     this.send(this.o.lead, { type: 'alert', text })
   }
 
-  /** Delivers queued events in order. An agent that can't be reached keeps its events, in order. */
+  /**
+   * Delivers queued events in order. An agent that can't be reached keeps its events, in order,
+   * and is started when it isn't running. Events queued after a clear was asked for wait for it.
+   */
   private async flush(onlyAgent?: string): Promise<void> {
     const stuck = new Set<string>()
     const remaining = []
     for (const entry of this.state.outbox) {
-      if ((onlyAgent && entry.agent !== onlyAgent) || stuck.has(entry.agent)) {
+      const clear = this.state.clears[entry.agent]
+      const held = (clear !== undefined && entry.id >= clear.holdFrom) || this.starting.has(entry.agent)
+      if ((onlyAgent && entry.agent !== onlyAgent) || stuck.has(entry.agent) || held) {
+        if (held) stuck.add(entry.agent)
         remaining.push(entry)
         continue
       }
       const result = await this.o.transport.deliver(entry.agent, entry.event)
       if (result === 'delivered') {
+        this.state.lastDelivered[entry.agent] = this.now()
         this.o.log(`sent ${entry.event.type}${entry.event.ticket ? ` ${entry.event.ticket}` : ''} to ${entry.agent}`)
         continue
       }
@@ -382,11 +743,12 @@ export class Dispatcher {
         continue
       }
       entry.attempts++
-      if (entry.attempts === 1 || entry.attempts % 10 === 0) {
-        this.o.log(`${entry.agent} is not reachable (${entry.attempts} tries); ${entry.event.type} waits`)
-      }
+      const line = `${entry.agent} is not reachable (${entry.attempts} tries); ${entry.event.type} waits`
+      if (entry.attempts === 1) this.o.log(line)
+      else this.quiet(`unreachable-${entry.agent}`, line)
       stuck.add(entry.agent)
       remaining.push(entry)
+      if (!this.running.has(entry.agent)) this.ensureStarted(entry.agent, `${entry.event.type} waits for it`)
     }
     this.state.outbox = remaining
   }

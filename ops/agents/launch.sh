@@ -6,9 +6,13 @@
 #                                             and the pmj-events channel, create worktrees
 #   launch.sh set-token <name>                store an agent's bot token (input hidden)
 #   launch.sh set-github-token                store the machine account's GitHub token (hidden)
-#   launch.sh start [--hold] [name...]        start the dispatcher and agents (all by default)
+#   launch.sh start [--hold] [--all] [name...] start the dispatcher, which starts agents when they
+#                                             are needed; or the named agents; --all: every agent
 #   launch.sh stop [name...]                  stop them (all by default)
-#   launch.sh restart [--hold] [name...]      stop, then start
+#   launch.sh restart [--hold] [--all] [name...]  stop, then start
+#   launch.sh clear <name>                    type /clear into a running agent's session
+#   launch.sh state [name]                    print an agent's window state: running, dead or none;
+#                                             without a name, "<window> <state>" for each window
 #   launch.sh status                          one line per agent, and the dispatcher
 #   launch.sh attach                          open the tmux session
 #
@@ -37,6 +41,8 @@ ROSTER_PY="$SCRIPT_DIR/lib/roster.py"
 RULES_TEMPLATE="$SCRIPT_DIR/prompts/team-rules.md"
 CLAUDE_DIR="$SCRIPT_DIR/claude"
 HOOKS_DIR="$SCRIPT_DIR/hooks"
+# Claude Code hooks of the agents' sessions (not git hooks).
+CLAUDE_HOOKS_DIR="$CLAUDE_DIR/hooks"
 ENV_FILE="$CONFIG_DIR/.env"
 NOTION_DIR="$SCRIPT_DIR/notion-mcp"
 NOTION_SERVER="$NOTION_DIR/node_modules/@notionhq/notion-mcp-server/bin/cli.mjs"
@@ -50,7 +56,10 @@ ADD_DIR_PROMPT="Adding a new directory"
 DISPATCHER="dispatcher"
 DISPATCHER_DIR="$SCRIPT_DIR/dispatcher"
 GITHUB_DIR="$SCRIPT_DIR/github"
-START_PROMPT='Start now: follow the steps under "On every start" in your team rules.'
+# Written by claude/hooks/activity.sh: "<busy|idle|started|cleared> <unix milliseconds>" per agent.
+ACTIVITY_DIR="$STATE_DIR/activity"
+# The agents' settings turn idle compaction off (2.1.290) and their hooks use Interrupt (2.1.335).
+MIN_CLAUDE_VERSION="2.1.335"
 
 die() { printf 'launch.sh: %s\n' "$*" >&2; exit 1; }
 say() { printf '%s\n' "$*"; }
@@ -63,6 +72,7 @@ need() {
 }
 
 # Roster lines: name<TAB>display<TAB>skill<TAB>role<TAB>notion<TAB>github (yes|no)<TAB>port (or -)
+# <TAB>model (or -)
 roster_lines() { python3 "$ROSTER_PY" list "$ROSTER"; }
 
 roster_line() {
@@ -93,6 +103,16 @@ resolve_targets() {
     fi
     TARGETS+=("$name")
   done
+}
+
+# Warns when Claude Code is older than the agents' settings need.
+check_claude_version() {
+  local version
+  version="$(claude --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)"
+  if [[ -z "$version" ]] \
+      || [[ "$(printf '%s\n%s\n' "$MIN_CLAUDE_VERSION" "$version" | sort -V | head -n 1)" != "$MIN_CLAUDE_VERSION" ]]; then
+    say "Claude Code ${version:-of unknown version} is older than $MIN_CLAUDE_VERSION, which the agents' settings need; run: claude update"
+  fi
 }
 
 telegram_user_id() {
@@ -148,7 +168,7 @@ http_up() {
 notion_state() {
   local line notion
   line="$(roster_line "$1")"
-  IFS=$'\t' read -r _ _ _ _ notion _ _ <<<"$line"
+  IFS=$'\t' read -r _ _ _ _ notion _ _ _ <<<"$line"
   if [[ "$notion" != "yes" ]]; then
     printf -- '-'
   elif has_notion_token && [[ -f "$NOTION_SERVER" ]]; then
@@ -382,10 +402,10 @@ cmd_set_token() {
 
 # shellcheck disable=SC2016 # it writes "$VAR" into the start script as it is
 start_one() {
-  local name="$1" skill github port line wt dir rules settings slot script state notion channel=no
+  local name="$1" skill github port model line wt dir rules settings slot script state notion channel=no
   local -a extra_args=() claude_cmd=()
   line="$(roster_line "$name")"
-  IFS=$'\t' read -r name _ skill _ _ github port <<<"$line"
+  IFS=$'\t' read -r name _ skill _ _ github port model <<<"$line"
 
   state="$(window_state "$name")"
   if [[ "$state" == "running" ]]; then
@@ -413,7 +433,7 @@ start_one() {
     --chat-id "$(telegram_user_id)" --project-root "$wt" --slot-dir "$slot" >"$rules"
   settings="$RUN_DIR/$name.settings.json"
   (umask 077 && python3 "$ROSTER_PY" settings "$ROSTER" "$name" --claude-dir "$CLAUDE_DIR" \
-    --project-root "$wt" --slot-dir "$slot" --repo-dir "$REPO" >"$settings")
+    --project-root "$wt" --slot-dir "$slot" --repo-dir "$REPO" --hooks-dir "$CLAUDE_HOOKS_DIR" >"$settings")
 
   if [[ "$github" == "yes" ]]; then
     # The dispatcher creates this agent's ticket worktrees here.
@@ -441,14 +461,18 @@ start_one() {
   # Default mode: anything outside the allow list asks the human (relayed to Telegram),
   # whatever default the account or user settings set. --channels, the development channels
   # flag, --add-dir and --mcp-config take several values, so a flag must follow each.
+  # No first prompt: the session costs nothing until a message or an event arrives.
   claude_cmd=(claude --name "pmj-$name" --permission-mode default --channels "$CHANNEL")
+  [[ "$model" != "-" ]] && claude_cmd+=(--model "$model")
   [[ "$channel" == "yes" ]] && claude_cmd+=(--dangerously-load-development-channels "$DEV_CHANNEL")
-  claude_cmd+=(--settings "$settings" "${extra_args[@]}" --append-system-prompt-file "$rules" "$START_PROMPT")
+  claude_cmd+=(--settings "$settings" "${extra_args[@]}" --append-system-prompt-file "$rules")
   script="$RUN_DIR/$name.sh"
   {
     printf '#!/usr/bin/env bash\n'
     printf 'cd %q || exit 1\n' "$wt"
     printf 'export TELEGRAM_STATE_DIR=%q\n' "$dir"
+    # For claude/hooks/activity.sh.
+    printf 'export PMJ_AGENT_NAME=%q PMJ_STATE_DIR=%q\n' "$name" "$STATE_DIR"
     if [[ "$github" == "yes" ]]; then
       # gh finds the machine account's token through github/bin/gh, never in this environment.
       printf 'export PMJ_CONFIG_DIR=%q\n' "$CONFIG_DIR"
@@ -460,6 +484,12 @@ start_one() {
     printf '\n'
   } >"$script"
   chmod 700 "$script"
+
+  # The dispatcher doesn't stop an agent it sees as idle for a while, so a fresh start counts as
+  # activity until the session's own SessionStart hook writes its state.
+  mkdir -p "$ACTIVITY_DIR"
+  chmod 700 "$STATE_DIR" "$ACTIVITY_DIR"
+  printf 'started %s\n' "$(date +%s%3N)" >"$ACTIVITY_DIR/$name"
 
   tmux new-window -d -t "$SESSION:" -n "$name" "bash $(printf '%q' "$script")"
   tmux set-option -w -t "$(window_target "$name")" remain-on-exit on
@@ -491,6 +521,9 @@ start_dispatcher() {
     printf 'cd %q || exit 1\n' "$DISPATCHER_DIR"
     printf 'export PMJ_REPO=%q PMJ_SLOTS_DIR=%q PMJ_CONFIG_DIR=%q PMJ_STATE_DIR=%q PMJ_ROSTER=%q\n' \
       "$REPO" "$SLOTS_DIR" "$CONFIG_DIR" "$STATE_DIR" "$ROSTER"
+    # The dispatcher starts, clears and stops agents through this launcher, with the same paths.
+    printf 'export PMJ_LAUNCH=%q PMJ_AGENTS_DIR=%q PMJ_TMUX_SESSION=%q PMJ_AGENTS_REF=%q\n' \
+      "$SCRIPT_DIR/launch.sh" "$AGENTS_DIR" "$SESSION" "$REF"
     printf 'log=%q\n' "$log"
     printf 'while true; do\n'
     printf '  bun src/main.ts 2> >(tee -a "$log" >&2)\n'
@@ -504,24 +537,33 @@ start_dispatcher() {
   say "$DISPATCHER: started (log: $log)"
 }
 
+# Without names, only the dispatcher starts: it starts each agent when a message or an event
+# needs it, and stops agents that have been idle for a while. --all also starts every agent.
 cmd_start() {
-  local hold=0 names=()
+  local hold=0 all=0 names=()
   while (($#)); do
     case "$1" in
       --hold) hold=1; shift ;;
+      --all) all=1; shift ;;
       *) names+=("$1"); shift ;;
     esac
   done
 
   need git tmux python3 claude
   telegram_user_id >/dev/null
+  check_claude_version
   git -C "$REPO" fetch --prune --quiet origin || say "git fetch failed; using the local copy of $REF"
   tmux has-session -t "=$SESSION" 2>/dev/null \
     || tmux new-session -d -s "$SESSION" -n control -c "$HOME"
 
   local name
-  resolve_targets "${names[@]}"
-  ((${#names[@]})) || start_dispatcher
+  TARGETS=()
+  if ((${#names[@]})); then
+    resolve_targets "${names[@]}"
+  else
+    start_dispatcher
+    ((all)) && resolve_targets
+  fi
   for name in "${TARGETS[@]}"; do
     if [[ "$name" == "$DISPATCHER" ]]; then
       start_dispatcher
@@ -560,33 +602,75 @@ cmd_stop() {
   done
 }
 
-# Stops the named agents (all by default), then starts them. Passes --hold to start only.
+# Stops the named agents (all by default), then starts them. Passes --hold and --all to start only.
 cmd_restart() {
   local arg names=()
   for arg in "$@"; do
-    [[ "$arg" == "--hold" ]] || names+=("$arg")
+    [[ "$arg" == "--hold" || "$arg" == "--all" ]] || names+=("$arg")
   done
   cmd_stop "${names[@]}"
   cmd_start "$@"
 }
 
+# Types /clear into a running agent's session. The dispatcher calls this only while the session
+# is idle (claude/hooks/activity.sh); typed during a turn, Claude Code would queue it until the turn ends.
+cmd_clear() {
+  (($# == 1)) || die "usage: launch.sh clear <name>"
+  local name="$1" target
+  need tmux python3
+  roster_line "$name" >/dev/null || die "no agent named '$name' in $ROSTER"
+  if [[ "$(window_state "$name")" != "running" ]]; then
+    say "$name: not running, nothing to clear"
+    return
+  fi
+  target="$(window_target "$name")"
+  tmux send-keys -t "$target" -l '/clear'
+  sleep 0.5
+  tmux send-keys -t "$target" Enter
+  say "$name: typed /clear"
+}
+
+cmd_state() {
+  need tmux
+  if (($# == 0)); then
+    tmux list-panes -s -t "=$SESSION" -F '#{window_name} #{?pane_dead,dead,running}' 2>/dev/null || true
+    return
+  fi
+  (($# == 1)) || die "usage: launch.sh state [name]"
+  [[ "$1" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || die "invalid name '$1'"
+  window_state "$1"
+  printf '\n'
+}
+
+# "busy 3m", "idle 42m" (since the last turn ended), "started 1m", "cleared 5m", or "-".
+activity_state() {
+  local file="$ACTIVITY_DIR/$1" state at
+  [[ -s "$file" ]] || { printf -- '-'; return; }
+  read -r state at <"$file" || true
+  if [[ "$state" =~ ^(busy|idle|started|cleared)$ && "$at" =~ ^[0-9]+$ ]]; then
+    printf '%s %sm' "$state" "$((($(date +%s%3N) - at) / 60000))"
+  else
+    printf -- '-'
+  fi
+}
+
 cmd_status() {
   need tmux python3
-  local name token port events line
+  local name token port model events line
   resolve_targets
-  printf '%-10s %-8s %-5s %-6s %-6s %s\n' AGENT WINDOW BOT TOKEN NOTION EVENTS
+  printf '%-10s %-8s %-5s %-6s %-6s %-6s %-7s %s\n' AGENT WINDOW BOT TOKEN NOTION EVENTS MODEL ACTIVITY
   for name in "${TARGETS[@]}"; do
     token="no"
     [[ -s "$TG_DIR/$name/.env" ]] && token="yes"
     line="$(roster_line "$name")"
-    IFS=$'\t' read -r _ _ _ _ _ _ port <<<"$line"
+    IFS=$'\t' read -r _ _ _ _ _ _ port model <<<"$line"
     events="-"
     if [[ "$port" != "-" ]]; then
       events="down"
       http_up "$port" && events="up"
     fi
-    printf '%-10s %-8s %-5s %-6s %-6s %s\n' "$name" "$(window_state "$name")" "$(bot_state "$name")" "$token" \
-      "$(notion_state "$name")" "$events"
+    printf '%-10s %-8s %-5s %-6s %-6s %-6s %-7s %s\n' "$name" "$(window_state "$name")" "$(bot_state "$name")" \
+      "$token" "$(notion_state "$name")" "$events" "$model" "$(activity_state "$name")"
   done
   events="down"
   http_up "$(dispatcher_port)" && events="up"
@@ -594,7 +678,7 @@ cmd_status() {
 }
 
 main() {
-  (($#)) || { sed -n '2,18p' "$0"; exit 1; }
+  (($#)) || { sed -n '2,22p' "$0"; exit 1; }
   local cmd="$1"
   shift
   case "$cmd" in
@@ -604,6 +688,8 @@ main() {
     start) cmd_start "$@" ;;
     stop) cmd_stop "$@" ;;
     restart) cmd_restart "$@" ;;
+    clear) cmd_clear "$@" ;;
+    state) cmd_state "$@" ;;
     status) cmd_status ;;
     attach) need tmux; exec tmux attach -t "=$SESSION" ;;
     *) die "unknown command '$cmd'" ;;

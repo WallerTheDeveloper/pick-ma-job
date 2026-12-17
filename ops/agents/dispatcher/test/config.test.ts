@@ -130,6 +130,29 @@ describe('loadConfig', () => {
     expect(config.slotsDir).toBe('/h/pmj/slots')
     expect(config.stateFile).toBe('/h/.local/state/pmj-agents/state.json')
     expect(config.intervalMs).toBe(60_000)
+    expect(config.manageAgents).toBe(true)
+    expect(config.launch.endsWith('/ops/agents/launch.sh')).toBe(true)
+    expect(config.activityDir).toBe('/h/.local/state/pmj-agents/activity')
+    expect(config.telegramDir).toBe('/h/.config/pmj-agents/telegram')
+    expect(config.humanTelegramId).toBeNull()
+    expect(config.idleStopMs).toBe(60 * 60_000)
+    expect(config.maintainMs).toBe(10_000)
+  })
+
+  test('reads the session settings and the human Telegram id', () => {
+    const config = loadConfig(
+      { ...env, PMJ_IDLE_STOP_MINUTES: '0', PMJ_WAKE_SECONDS: '15', PMJ_MANAGE_AGENTS: '0', PMJ_LAUNCH: '/x/launch.sh', PMJ_STATE_DIR: '/s' },
+      io({ ...files, '/h/.config/pmj-agents/telegram-user-id': { text: '123456789\n', mode: 0o100644 } }),
+    )
+    expect(config.idleStopMs).toBe(0)
+    expect(config.maintainMs).toBe(15_000)
+    expect(config.manageAgents).toBe(false)
+    expect(config.launch).toBe('/x/launch.sh')
+    expect(config.activityDir).toBe('/s/activity')
+    expect(config.humanTelegramId).toBe('123456789')
+    expect(() => loadConfig({ ...env, PMJ_WAKE_SECONDS: '2' }, io(files))).toThrow('PMJ_WAKE_SECONDS')
+    expect(() => loadConfig({ ...env, PMJ_IDLE_STOP_MINUTES: 'x' }, io(files))).toThrow('PMJ_IDLE_STOP_MINUTES')
+    expect(() => loadConfig({ ...env, PMJ_MANAGE_AGENTS: 'yes' }, io(files))).toThrow('PMJ_MANAGE_AGENTS')
   })
 
   test('refuses secrets files others can read, missing tokens, a short secret and a short interval', () => {

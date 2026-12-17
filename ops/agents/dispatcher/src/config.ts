@@ -50,6 +50,20 @@ export type DispatcherConfig = Roster & {
   owner: string
   repoName: string
   intervalMs: number
+  /** false when PMJ_MANAGE_AGENTS=0: the dispatcher then only delivers events. */
+  manageAgents: boolean
+  /** ops/agents/launch.sh, which starts, clears and stops agents. */
+  launch: string
+  /** Where claude/hooks/activity.sh writes whether each session is busy or idle. */
+  activityDir: string
+  /** Holds each agent's <name>/.env with its bot token. */
+  telegramDir: string
+  /** The human's Telegram user id; null when setup hasn't stored it. */
+  humanTelegramId: string | null
+  /** Stop an agent idle this long; 0: never. */
+  idleStopMs: number
+  /** How often sessions are looked after: events, clears, idle stops, Telegram. */
+  maintainMs: number
 }
 
 function isPort(value: unknown): value is number {
@@ -222,12 +236,26 @@ export function loadConfig(env: Record<string, string | undefined>, io: ConfigIo
   if (!/^[0-9]+$/.test(intervalText) || Number(intervalText) < 30) {
     throw new ConfigError('PMJ_POLL_SECONDS must be a whole number of at least 30')
   }
+  const idleText = env.PMJ_IDLE_STOP_MINUTES || '60'
+  if (!/^[0-9]{1,6}$/.test(idleText)) throw new ConfigError('PMJ_IDLE_STOP_MINUTES must be a whole number (0: never)')
+  const maintainText = env.PMJ_WAKE_SECONDS || '10'
+  if (!/^[0-9]{1,6}$/.test(maintainText) || Number(maintainText) < 5) {
+    throw new ConfigError('PMJ_WAKE_SECONDS must be a whole number of at least 5')
+  }
+  const manage = env.PMJ_MANAGE_AGENTS ?? '1'
+  if (manage !== '0' && manage !== '1') throw new ConfigError('PMJ_MANAGE_AGENTS must be 0 or 1')
+  let humanTelegramId: string | null = null
+  try {
+    const id = io.readFile(join(configDir, 'telegram-user-id')).trim()
+    if (/^[0-9]{1,20}$/.test(id)) humanTelegramId = id
+  } catch {}
+  const stateDir = env.PMJ_STATE_DIR || join(home, '.local', 'state', 'pmj-agents')
 
   return {
     ...roster,
     repo,
     slotsDir: env.PMJ_SLOTS_DIR || join(home, 'pmj', 'slots'),
-    stateFile: join(env.PMJ_STATE_DIR || join(home, '.local', 'state', 'pmj-agents'), 'state.json'),
+    stateFile: join(stateDir, 'state.json'),
     notionToken,
     githubToken,
     humanNotionIds: list(secrets.NOTION_HUMAN_USER_IDS),
@@ -236,5 +264,12 @@ export function loadConfig(env: Record<string, string | undefined>, io: ConfigIo
     owner,
     repoName,
     intervalMs: Number(intervalText) * 1000,
+    manageAgents: manage === '1',
+    launch: env.PMJ_LAUNCH || join(here, 'launch.sh'),
+    activityDir: join(stateDir, 'activity'),
+    telegramDir: join(configDir, 'telegram'),
+    humanTelegramId,
+    idleStopMs: Number(idleText) * 60_000,
+    maintainMs: Number(maintainText) * 1000,
   }
 }

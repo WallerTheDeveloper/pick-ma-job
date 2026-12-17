@@ -16,7 +16,7 @@ Human tickets: Draft → To Do → In Progress → In Review (PR) → Done.
 
 | Status | Set by |
 |---|---|
-| Draft | Sofia, while writing an Agent ticket; the human for Human tickets |
+| Draft | Sofia, while writing an Agent ticket; the dispatcher, for backlog an agent adds with `add_backlog`; the human for Human tickets |
 | Ready For Review | Sofia, when a ticket is complete, and again after Changes Requested |
 | Changes Requested | the human only |
 | Approved | the human only |
@@ -40,7 +40,7 @@ A ticket is complete when every property except PR link is set and all three sec
 
 ## Events
 
-Events arrive as `<channel source="pmj-events" type="…" ticket="PMJ-<n>" …>`. The dispatcher checks Notion and GitHub every 60 seconds and sends events only for changes your human made, on Agent tickets. Before `ticket_approved` it has already checked Depends on and Touches.
+Events arrive as `<channel source="pmj-events" type="…" ticket="PMJ-<n>" …>`. The dispatcher checks Notion and GitHub every 60 seconds and sends events only for changes your human made, on Agent tickets, and `prepare_clear` when a ticket is Done or Dropped. Before `ticket_approved` it has already checked Depends on and Touches. If you are stopped, the dispatcher starts your session first, so an event may be the first message of a fresh session.
 
 | type | Goes to | Attributes |
 |---|---|---|
@@ -50,10 +50,11 @@ Events arrive as `<channel source="pmj-events" type="…" ticket="PMJ-<n>" …>`
 | `pr_comment` | the Amelia who owns the ticket | ticket, pr, author |
 | `pr_merged` | the Amelia who owns the ticket | ticket, page, pr |
 | `ticket_dropped` | the Amelia who owns the ticket | ticket, page |
+| `prepare_clear` | the Amelia who owned a ticket that is now Done or Dropped, and the agents she messaged while she held it | ticket, page |
 | `agent_message` | the named agent | from |
 | `alert` | the lead agent only | (none) |
 
-`page` is the ticket's Notion page id. `branch` is the ticket branch, `agent/pmj-<n>-<slug>`, which the dispatcher created from `base`, the plan's release branch from `[plans]` in `ops/agents/agents.toml`, in the git worktree at `worktree`. An event whose attributes are missing or don't match the ticket: tell your human and do nothing else.
+`prepare_clear`: follow your team rules; your context is cleared when that turn ends. `page` is the ticket's Notion page id. `branch` is the ticket branch, `agent/pmj-<n>-<slug>`, which the dispatcher created from `base`, the plan's release branch from `[plans]` in `ops/agents/agents.toml`, in the git worktree at `worktree`. An event whose attributes are missing or don't match the ticket: tell your human and do nothing else.
 
 ## Amelia: implement an Approved ticket (`ticket_approved`)
 
@@ -73,6 +74,8 @@ Events arrive as `<channel source="pmj-events" type="…" ticket="PMJ-<n>" …>`
 - **`pr_comment`:** answer a question as a PR comment. Change code only after your human sets Not Approved After PR.
 - **`pr_merged`:** set Status to Done and tell your human in one line. The dispatcher removes the worktree; don't.
 - **`ticket_dropped`:** your human dropped the ticket, at any step. Stop work on it, push nothing more, and tell your human in one line what was left unfinished. Leave the worktree as it is: the dispatcher removes it when it has no uncommitted changes, and the branch stays.
+- After Done or Dropped, `prepare_clear` follows: add follow-up work the ticket left, and anything else unfinished, with `add_backlog`.
+- If your context doesn't hold the ticket (a fresh session, or after your human's `/clear`), its worktree is `pmj-<n>` in your slot folder and its branch is the one checked out there. Read the ticket and the PR again before you act.
 
 ## Sofia: tickets
 
@@ -80,6 +83,7 @@ Events arrive as `<channel source="pmj-events" type="…" ticket="PMJ-<n>" …>`
 - **`changes_requested`:** read your human's comments on the page (`API-retrieve-a-comment` with the page id), revise the ticket in the repo tree and in Notion, answer each comment with `API-create-a-comment`, and set Ready For Review again. Ask in Telegram when a comment is unclear.
 - Plan files under `_bmad-output/` go on your own branch `agent/plan-<slug>`, one per plan. Create it once, from the plan's release branch: `git fetch origin`, then `git switch -c agent/plan-<slug> origin/<release branch>`. This is the only branch command you may run. Commit there, push with `git push -u origin HEAD`, and open one PR into the plan's release branch. Your folder stays on that branch until the branch is deleted on GitHub.
 - Each plan's release branch is in `ops/agents/agents.toml` under `[plans]`. A plan that isn't listed there has no release branch yet: ask your human to add it before you publish its tickets.
+- A Draft whose page ends with "Added as backlog by …" was added by an agent with `add_backlog`. Complete it into a full ticket only when your human asks.
 
 ## Everyone
 

@@ -22,6 +22,7 @@ pytestmark = pytest.mark.skipif(
 )
 
 FAKE_CLAUDE = """#!/usr/bin/env bash
+if [[ "$1" == --version ]]; then cat "$FAKE_STATE/version" 2>/dev/null || echo "2.1.351 (Claude Code)"; exit 0; fi
 if [[ "$1" == plugin && "$2" == list ]]; then cat "$FAKE_STATE/plugins" 2>/dev/null; exit 0; fi
 if [[ "$1" == plugin && "$2" == install ]]; then echo "$3" >>"$FAKE_STATE/plugins"; exit 0; fi
 # Like Claude Code 2.1.268 and later: `plugin disable --scope user --json`, which fails once it's off.
@@ -76,6 +77,8 @@ fi
 bash -c 'exec -a server.ts sleep 300' &
 echo $! >"$TELEGRAM_STATE_DIR/bot.pid"
 echo $! >>"$FAKE_STATE/pids"
+# Like the prompt box: each line typed into the window, such as /clear.
+while IFS= read -r line; do printf '%s\\n' "$line" >>"$FAKE_STATE/typed-$name"; done
 wait
 """
 
@@ -217,14 +220,37 @@ def test_setup_token_start_status_stop(world: dict[str, object]) -> None:
     settings = json.loads(Path(args[args.index("--settings") + 1]).read_text())
     assert settings["enabledPlugins"] == {"telegram@claude-plugins-official": True}
     assert settings["disableClaudeAiConnectors"] is True
-    assert args[-1].startswith("Start now")
+    assert settings["awaySummaryEnabled"] is False
+    assert settings["promptSuggestionEnabled"] is False
+    assert settings["idleCompaction"] is False
+    hook = str(world["repo"] / "ops/agents/claude/hooks/activity.sh")  # type: ignore[operator]
+    assert settings["hooks"]["Stop"] == [{"hooks": [{"type": "command", "command": f"bash '{hook}' idle", "timeout": 10}]}]
+    assert settings["hooks"]["PreToolUse"][0]["matcher"] == "*"
+    # No first prompt: the session costs nothing until a message or an event arrives.
+    assert args[-2] == "--append-system-prompt-file"
+    assert args[args.index("--model") + 1] == "sonnet"
+    env_lines = (state / "env-lead").read_text().splitlines()
+    assert "PMJ_AGENT_NAME=lead" in env_lines
+    assert f"PMJ_STATE_DIR={home / '.local/state/pmj-agents'}" in env_lines
+    activity = (home / ".local/state/pmj-agents/activity/lead").read_text().split()
+    assert activity[0] == "started" and activity[1].isdigit()
     rules = Path(args[args.index("--append-system-prompt-file") + 1]).read_text()
     assert "You are Lead" in rules and "412587349" in rules
     assert f"`{{project-root}}` is `{home / 'pmj' / 'agents' / 'lead'}`" in rules
     assert (state / "statedir-lead").read_text().strip() == str(token_dir)
 
     assert wait_for(lambda: "lead       running  up" in launch(world, "status"))
+    status_line = next(line for line in launch(world, "status").splitlines() if line.startswith("lead "))
+    assert "sonnet" in status_line and "started 0m" in status_line
     assert "already running" in launch(world, "start", "lead")
+    assert launch(world, "state", "lead").strip() == "running"
+    assert launch(world, "state", "mary").strip() == "none"
+    assert "lead running" in launch(world, "state").splitlines()
+
+    assert "lead: typed /clear" in launch(world, "clear", "lead")
+    assert wait_for(lambda: (state / "typed-lead").exists())
+    assert (state / "typed-lead").read_text() == "/clear\n"
+    assert "mary: not running, nothing to clear" in launch(world, "clear", "mary")
 
     out = launch(world, "restart", "lead")
     assert "lead: stopped" in out and "lead: started" in out
@@ -233,6 +259,32 @@ def test_setup_token_start_status_stop(world: dict[str, object]) -> None:
     assert "lead: stopped" in launch(world, "stop", "lead")
     assert "lead       none" in launch(world, "status")
     assert "stopped all agents" in launch(world, "stop")
+
+
+def test_start_without_names_starts_only_the_dispatcher_and_all_starts_every_agent(world: dict[str, object]) -> None:
+    home: Path = world["home"]  # type: ignore[assignment]
+    launch(world, "setup", "--telegram-user-id", "1")
+    launch(world, "set-token", "lead", stdin="123456:AAH-abc_def\n")
+
+    out = launch(world, "start")
+    assert "dispatcher: skipped, needs NOTION_TOKEN and GH_TOKEN" in out
+    assert "lead: started" not in out
+    assert "lead       none" in launch(world, "status")
+
+    out = launch(world, "start", "--all")
+    assert "lead: started" in out
+    assert "mary: skipped, no bot token" in out
+    launch(world, "stop")
+
+
+def test_an_old_claude_code_is_reported(world: dict[str, object]) -> None:
+    state: Path = world["state"]  # type: ignore[assignment]
+    launch(world, "setup", "--telegram-user-id", "1")
+    (state / "version").write_text("2.1.300 (Claude Code)\n", encoding="utf-8")
+    out = launch(world, "start")
+    assert "Claude Code 2.1.300 is older than 2.1.335" in out
+    (state / "version").write_text("2.1.400 (Claude Code)\n", encoding="utf-8")
+    assert "is older than" not in launch(world, "start")
 
 
 def test_setup_stops_when_the_plugin_cannot_be_turned_off(world: dict[str, object]) -> None:

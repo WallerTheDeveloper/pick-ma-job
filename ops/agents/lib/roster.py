@@ -3,7 +3,7 @@
 Commands:
   list <roster> [--skills-dir DIR]
       One line per agent: name, display, skill, role, notion and github
-      ("yes" or "no"), separated by tabs.
+      ("yes" or "no"), port and model ("-" when unset), separated by tabs.
       With --skills-dir, fail if an agent's skill folder is missing there.
   plans <roster>
       One line per plan: plan name and its release branch, separated by a tab.
@@ -13,9 +13,11 @@ Commands:
       {{name}}, {{display}}, {{skill}}, {{role}}, {{chat_id}}, {{project_root}}
       and {{slot_dir}} filled in for that agent.
   settings <roster> <name> --claude-dir DIR --project-root DIR --slot-dir DIR
+           [--repo-dir DIR] [--hooks-dir DIR]
       Print the agent's Claude Code settings: agent-settings.json merged with
       role-workflow.json (github agents, plus Edit in their folder and slot) or
-      role-readonly.json, all from --claude-dir.
+      role-readonly.json, all from --claude-dir. With --hooks-dir, add the hooks
+      that record when the session is busy or idle (claude/hooks/activity.sh).
 
 Exits 1 with a message on stderr when the roster is invalid.
 """
@@ -35,6 +37,19 @@ CHAT_ID_PATTERN = re.compile(r"^[0-9]{1,20}$")
 FIELDS = ("name", "display", "skill", "role")
 FLAGS = ("notion", "github")
 OPTIONAL_INTS = ("port",)
+OPTIONAL_STRINGS = ("model",)
+# A Claude Code model alias, or a full model id such as claude-sonnet-5-5, optionally with [1m].
+MODEL_PATTERN = re.compile(r"^(opus|sonnet|haiku|fable|opusplan|claude-[a-z0-9]+(-[a-z0-9]+)*)(\[1m\])?$")
+# Claude Code hook events that claude/hooks/activity.sh records, and the state each one writes.
+# A turn ends with Stop, StopFailure (an API error) or Interrupt.
+ACTIVITY_HOOKS = (
+    ("SessionStart", None, "start"),
+    ("UserPromptSubmit", None, "busy"),
+    ("PreToolUse", "*", "busy"),
+    ("Stop", None, "idle"),
+    ("StopFailure", None, "idle"),
+    ("Interrupt", None, "idle"),
+)
 # tmux window names the launcher uses itself.
 RESERVED_NAMES = ("control", "dispatcher")
 PLAN_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
@@ -54,6 +69,7 @@ class Agent:
     notion: bool = False
     github: bool = False
     port: int | None = None
+    model: str | None = None
 
 
 def load_roster(path: Path) -> list[Agent]:
@@ -81,7 +97,7 @@ def load_roster(path: Path) -> list[Agent]:
             if "\t" in value or "\n" in value or "\r" in value:
                 raise RosterError(f"agent #{index}: '{field}' must not contain tabs or line breaks")
             values[field] = value.strip()
-        unknown = set(entry) - set(FIELDS) - set(FLAGS) - set(OPTIONAL_INTS)
+        unknown = set(entry) - set(FIELDS) - set(FLAGS) - set(OPTIONAL_INTS) - set(OPTIONAL_STRINGS)
         if unknown:
             raise RosterError(f"agent #{index}: unknown keys {sorted(unknown)}")
         flags: dict[str, bool] = {}
@@ -108,7 +124,12 @@ def load_roster(path: Path) -> list[Agent]:
             raise RosterError(f"port {port} appears twice")
         if port is not None:
             ports.add(port)
-        agents.append(Agent(**values, **flags, port=port))
+        model = entry.get("model")
+        if model is not None and (not isinstance(model, str) or not MODEL_PATTERN.match(model)):
+            raise RosterError(
+                f"agent #{index}: 'model' must be a model alias such as \"sonnet\" or a model id such as \"claude-sonnet-5-5\""
+            )
+        agents.append(Agent(**values, **flags, port=port, model=model))
     return agents
 
 
@@ -194,13 +215,33 @@ def render(
     return result
 
 
+def activity_hooks(hooks_dir: str) -> dict:
+    """Hooks that run claude/hooks/activity.sh, so the dispatcher knows when the session is idle."""
+    if "'" in hooks_dir:
+        raise RosterError("hooks dir must not contain quotes")
+    script = check_path(hooks_dir, "hooks dir") + "/activity.sh"
+    hooks: dict = {}
+    for event, matcher, state in ACTIVITY_HOOKS:
+        entry: dict = {"hooks": [{"type": "command", "command": f"bash '{script}' {state}", "timeout": 10}]}
+        if matcher is not None:
+            entry["matcher"] = matcher
+        hooks[event] = [entry]
+    return hooks
+
+
 def merged_settings(
-    claude_dir: Path, agent: Agent, project_root: str, slot_dir: str, repo_dir: str | None = None
+    claude_dir: Path,
+    agent: Agent,
+    project_root: str,
+    slot_dir: str,
+    repo_dir: str | None = None,
+    hooks_dir: str | None = None,
 ) -> dict:
     """agent-settings.json plus the agent's role file; permission lists are concatenated.
 
     repo_dir is the clone the launcher runs from. Its launcher, hooks and credential helper
     run with the agents' user, so no agent may edit it with its file tools.
+    hooks_dir holds activity.sh; with it, the settings record when the session is busy or idle.
     """
     base = json.loads((claude_dir / "agent-settings.json").read_text(encoding="utf-8"))
     role = json.loads((claude_dir / f"role-{role_name(agent)}.json").read_text(encoding="utf-8"))
@@ -213,6 +254,10 @@ def merged_settings(
             permissions["allow"].append(f"Edit(/{folder}/**)")
     if repo_dir is not None:
         permissions.setdefault("deny", []).append(f"Edit(/{check_path(repo_dir, 'repo dir')}/**)")
+    if hooks_dir is not None:
+        hooks = base.setdefault("hooks", {})
+        for event, entries in activity_hooks(hooks_dir).items():
+            hooks[event] = hooks.get(event, []) + entries
     return base
 
 
@@ -245,6 +290,7 @@ def main(argv: list[str]) -> int:
     settings_cmd.add_argument("--project-root", required=True)
     settings_cmd.add_argument("--slot-dir", required=True)
     settings_cmd.add_argument("--repo-dir")
+    settings_cmd.add_argument("--hooks-dir")
 
     args = parser.parse_args(argv)
     try:
@@ -255,7 +301,10 @@ def main(argv: list[str]) -> int:
             for agent in agents:
                 flags = ("yes" if agent.notion else "no", "yes" if agent.github else "no")
                 port = str(agent.port) if agent.port is not None else "-"
-                sys.stdout.write("\t".join((agent.name, agent.display, agent.skill, agent.role, *flags, port)) + "\n")
+                model = agent.model or "-"
+                sys.stdout.write(
+                    "\t".join((agent.name, agent.display, agent.skill, agent.role, *flags, port, model)) + "\n"
+                )
         elif args.command == "dispatcher":
             sys.stdout.write(f"{load_dispatcher_port(args.roster)}\n")
         elif args.command == "plans":
@@ -269,7 +318,9 @@ def main(argv: list[str]) -> int:
             sys.stdout.write(render(template, agent, args.chat_id, args.project_root, args.slot_dir, rules))
         else:
             agent = find_agent(agents, args.name)
-            settings = merged_settings(args.claude_dir, agent, args.project_root, args.slot_dir, args.repo_dir)
+            settings = merged_settings(
+                args.claude_dir, agent, args.project_root, args.slot_dir, args.repo_dir, args.hooks_dir
+            )
             sys.stdout.write(json.dumps(settings, indent=2) + "\n")
     except (RosterError, OSError, json.JSONDecodeError) as exc:
         sys.stderr.write(f"roster: {exc}\n")

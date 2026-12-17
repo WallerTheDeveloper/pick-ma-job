@@ -16,6 +16,9 @@
 #   port     the agent's pmj-events channel port on 127.0.0.1 (1024-65535, unique). The
 #            dispatcher posts ticket events and agent messages there.
 #   role     one line: what the human asks this agent for.
+#   model    optional: the Claude model the session runs, passed as `claude --model`. An alias
+#            ("opus", "sonnet", "haiku", "fable") or a full model id such as "claude-sonnet-5-5".
+#            Without it, Claude Code's default model runs (Opus on the Pro plan).
 #   notion   optional, default false. true gives the agent the Notion tools, acting as the
 #            "PMJ agents" integration, once NOTION_TOKEN is in ~/.config/pmj-agents/.env.
 #   github   optional, default false. true makes the agent a workflow agent: it follows
@@ -34,6 +37,7 @@
 name = "lead"
 display = "Lead"
 skill = "bmad"
+model = "sonnet"
 port = 8801
 role = "Your entry point: questions about the team and BMAD, and which agent to ask for what."
 
@@ -41,6 +45,7 @@ role = "Your entry point: questions about the team and BMAD, and which agent to 
 name = "mary"
 display = "Mary"
 skill = "bmad-agent-analyst"
+model = "sonnet"
 port = 8802
 role = "Business analyst: market, domain and competitor research on request."
 
@@ -48,6 +53,7 @@ role = "Business analyst: market, domain and competitor research on request."
 name = "john"
 display = "John"
 skill = "bmad-agent-pm"
+model = "sonnet"
 port = 8803
 role = "Product manager: requirements and PRDs on request."
 
@@ -55,6 +61,7 @@ role = "Product manager: requirements and PRDs on request."
 name = "sally"
 display = "Sally"
 skill = "bmad-agent-ux-designer"
+model = "sonnet"
 port = 8804
 role = "UX designer: UX and visual design on request."
 
@@ -62,6 +69,7 @@ role = "UX designer: UX and visual design on request."
 name = "winston"
 display = "Winston"
 skill = "bmad-agent-architect"
+model = "opus"
 port = 8805
 role = "Architect: technical architecture and design decisions on request."
 
@@ -69,6 +77,7 @@ role = "Architect: technical architecture and design decisions on request."
 name = "sofia"
 display = "Sofia"
 skill = "bmad-agent-po"
+model = "sonnet"
 port = 8806
 role = "Product owner: writes and refines agent tickets."
 notion = true
@@ -78,6 +87,7 @@ github = true
 name = "amelia-1"
 display = "Amelia 1"
 skill = "bmad-agent-dev"
+model = "opus"
 port = 8811
 role = "Developer: implements approved agent tickets."
 notion = true
@@ -87,6 +97,7 @@ github = true
 name = "amelia-2"
 display = "Amelia 2"
 skill = "bmad-agent-dev"
+model = "opus"
 port = 8812
 role = "Developer: implements approved agent tickets."
 notion = true
@@ -96,6 +107,7 @@ github = true
 name = "murat"
 display = "Murat"
 skill = "bmad-tea"
+model = "sonnet"
 port = 8807
 role = "Test architect: test strategy and test reviews on request."
 
@@ -103,6 +115,7 @@ role = "Test architect: test strategy and test reviews on request."
 name = "smithy"
 display = "Smithy"
 skill = "bmad-toolsmith"
+model = "opus"
 port = 8808
 role = "Toolsmith: builds new agents and skills for the team."
 

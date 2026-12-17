@@ -39,6 +39,22 @@ def test_repo_roster_has_the_agreed_team() -> None:
     assert skills["murat"] == "bmad-tea"
     assert skills["smithy"] == "bmad-toolsmith"
     assert [a.name for a in agents if a.notion] == ["sofia", "amelia-1", "amelia-2"]
+    # Opus for the developers, the architect and the toolsmith, Sonnet for the rest (thread decisions, 2026-12-17).
+    assert {a.name for a in agents if a.model == "opus"} == {"winston", "amelia-1", "amelia-2", "smithy"}
+    assert {a.name for a in agents if a.model == "sonnet"} == {"lead", "mary", "john", "sally", "sofia", "murat"}
+
+
+@pytest.mark.parametrize("model", ["sonnet", "opus", "claude-sonnet-5-5", "claude-opus-5-5[1m]"])
+def test_model_accepts_aliases_and_model_ids(tmp_path: Path, model: str) -> None:
+    entry = f'[[agent]]\nname = "a"\ndisplay = "A"\nskill = "bmad"\nrole = "r"\nmodel = "{model}"\n'
+    assert roster.load_roster(write(tmp_path, entry))[0].model == model
+
+
+@pytest.mark.parametrize("model", ["", "gpt-5", "sonnet --dangerously-skip-permissions", "claude-", "1"])
+def test_bad_models_are_refused(tmp_path: Path, model: str) -> None:
+    entry = f'[[agent]]\nname = "a"\ndisplay = "A"\nskill = "bmad"\nrole = "r"\nmodel = "{model}"\n'
+    with pytest.raises(roster.RosterError, match="'model'"):
+        roster.load_roster(write(tmp_path, entry))
 
 
 def test_notion_flag_defaults_to_false_and_must_be_a_boolean(tmp_path: Path) -> None:
@@ -164,7 +180,7 @@ def test_list_output_is_tab_separated(capsys: pytest.CaptureFixture[str]) -> Non
     lines = capsys.readouterr().out.splitlines()
     assert len(lines) == 10
     assert lines[0].split("\t")[:3] == ["lead", "Lead", "bmad"]
-    assert lines[0].split("\t")[4:] == ["no", "no", "8801"]
+    assert lines[0].split("\t")[4:] == ["no", "no", "8801", "sonnet"]
     assert [line.split("\t")[4] for line in lines].count("yes") == 3
     assert [line.split("\t")[0] for line in lines if line.split("\t")[5] == "yes"] == ["sofia", "amelia-1", "amelia-2"]
 
@@ -266,6 +282,7 @@ def test_settings_files_are_valid_json_with_known_keys() -> None:
     session_keys = {
         "enabledPlugins", "disableClaudeAiConnectors", "enableArtifact",
         "syncClaudeAiPlugins", "syncClaudeAiSkills",
+        "awaySummaryEnabled", "promptSuggestionEnabled", "idleCompaction",
     }
     for name in ("agent-settings.json", "role-readonly.json", "role-workflow.json"):
         data = json.loads((CLAUDE_DIR / name).read_text(encoding="utf-8"))
@@ -292,3 +309,68 @@ def test_agent_sessions_load_only_the_launchers_plugin_and_servers() -> None:
         assert settings["enableArtifact"] is False
         assert settings["syncClaudeAiPlugins"] is False
         assert settings["syncClaudeAiSkills"] is False
+
+
+def test_background_features_that_spend_tokens_are_off() -> None:
+    import json
+
+    data = json.loads((CLAUDE_DIR / "agent-settings.json").read_text(encoding="utf-8"))
+    assert data["awaySummaryEnabled"] is False
+    assert data["promptSuggestionEnabled"] is False
+    assert data["idleCompaction"] is False
+
+
+def test_activity_hooks_cover_every_turn_start_and_end(capsys: pytest.CaptureFixture[str]) -> None:
+    import json
+
+    agent = roster.find_agent(roster.load_roster(ROSTER_FILE), "mary")
+    settings = roster.merged_settings(CLAUDE_DIR, agent, "/p", "/s", hooks_dir="/r/ops/agents/claude/hooks")
+    commands = {event: entries[0]["hooks"][0]["command"] for event, entries in settings["hooks"].items()}
+    script = "bash '/r/ops/agents/claude/hooks/activity.sh'"
+    assert commands == {
+        "SessionStart": f"{script} start",
+        "UserPromptSubmit": f"{script} busy",
+        "PreToolUse": f"{script} busy",
+        "Stop": f"{script} idle",
+        "StopFailure": f"{script} idle",
+        "Interrupt": f"{script} idle",
+    }
+    assert settings["hooks"]["PreToolUse"][0]["matcher"] == "*"
+    assert "hooks" not in roster.merged_settings(CLAUDE_DIR, agent, "/p", "/s")
+    with pytest.raises(roster.RosterError):
+        roster.merged_settings(CLAUDE_DIR, agent, "/p", "/s", hooks_dir="/it's")
+    assert roster.main([
+        "settings", str(ROSTER_FILE), "mary", "--claude-dir", str(CLAUDE_DIR), "--project-root", "/p",
+        "--slot-dir", "/s", "--hooks-dir", "/r/hooks",
+    ]) == 0
+    assert set(json.loads(capsys.readouterr().out)["hooks"]) == set(commands)
+
+
+HOOK = CLAUDE_DIR / "hooks" / "activity.sh"
+
+
+def run_hook(tmp_path: Path, state: str, stdin: str = "{}", name: str = "mary") -> str | None:
+    import subprocess
+
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path), "PMJ_AGENT_NAME": name, "PMJ_STATE_DIR": str(tmp_path / "st")}
+    result = subprocess.run(["bash", str(HOOK), state], env=env, input=stdin, text=True, capture_output=True, timeout=10)
+    assert result.returncode == 0 and result.stdout == "" and result.stderr == ""
+    path = tmp_path / "st" / "activity" / name
+    return path.read_text() if path.exists() else None
+
+
+def test_activity_hook_writes_the_state_and_prints_nothing(tmp_path: Path) -> None:
+    line = run_hook(tmp_path, "busy")
+    assert line is not None and line.split()[0] == "busy" and line.split()[1].isdigit()
+    assert oct((tmp_path / "st" / "activity").stat().st_mode & 0o777) == "0o700"
+    assert run_hook(tmp_path, "idle").split()[0] == "idle"  # type: ignore[union-attr]
+    assert run_hook(tmp_path, "start", '{"hook_event_name":"SessionStart","source":"clear"}').split()[0] == "cleared"  # type: ignore[union-attr]
+    assert run_hook(tmp_path, "start", '{"source": "startup"}').split()[0] == "started"  # type: ignore[union-attr]
+    # A compaction or a resume isn't a fresh context: the last state stays.
+    assert run_hook(tmp_path, "start", '{"source":"compact"}').split()[0] == "started"  # type: ignore[union-attr]
+    assert run_hook(tmp_path, "bogus").split()[0] == "started"  # type: ignore[union-attr]
+
+
+def test_activity_hook_ignores_a_bad_agent_name(tmp_path: Path) -> None:
+    assert run_hook(tmp_path, "busy", name="../evil") is None
+    assert not (tmp_path / "st").exists()

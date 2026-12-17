@@ -20,8 +20,8 @@ function ctx(fetchImpl: typeof fetch) {
 }
 
 describe('message_agent routing', () => {
-  test('is the only tool listed', () => {
-    expect(TOOLS.map((t) => t.name)).toEqual(['message_agent'])
+  test('lists message_agent, clear_context and add_backlog', () => {
+    expect(TOOLS.map((t) => t.name)).toEqual(['message_agent', 'clear_context', 'add_backlog'])
   })
 
   test('POSTs to the dispatcher with the secret and the session agent as sender', async () => {
@@ -49,7 +49,7 @@ describe('message_agent routing', () => {
     const { impl } = fakeFetch(404, 'no agent named zed')
     const result = await callTool('message_agent', { to: 'zed', text: 'hi' }, ctx(impl))
     expect(result).toEqual({
-      content: [{ type: 'text', text: 'not sent: dispatcher refused the message (404): no agent named zed' }],
+      content: [{ type: 'text', text: 'not sent: the dispatcher refused it (404): no agent named zed' }],
       isError: true,
     })
   })
@@ -66,5 +66,43 @@ describe('message_agent routing', () => {
   test('throws for an unknown tool', async () => {
     const { impl } = fakeFetch()
     expect(callTool('reply', {}, ctx(impl))).rejects.toThrow('unknown tool: reply')
+  })
+})
+
+describe('clear_context', () => {
+  test("asks the dispatcher to clear the session's own agent, whatever the arguments say", async () => {
+    const { calls, impl } = fakeFetch(202, 'accepted')
+    const result = await callTool('clear_context', { from: 'mallory' }, ctx(impl))
+    expect(result).toEqual({ content: [{ type: 'text', text: 'Your context is cleared once this turn ends.' }] })
+    expect(calls[0].url).toBe('http://127.0.0.1:8790/clear-request')
+    expect((calls[0].init.headers as Record<string, string>)['x-pmj-secret']).toBe(SECRET)
+    expect(JSON.parse(calls[0].init.body as string)).toEqual({ from: 'john' })
+  })
+
+  test('reports a dispatcher that does not run sessions', async () => {
+    const { impl } = fakeFetch(503, 'the dispatcher does not run agent sessions (PMJ_MANAGE_AGENTS=0)')
+    const result = await callTool('clear_context', {}, ctx(impl))
+    expect(result.isError).toBe(true)
+    expect(result.content[0].text).toBe(
+      'not cleared: the dispatcher refused it (503): the dispatcher does not run agent sessions (PMJ_MANAGE_AGENTS=0)',
+    )
+  })
+})
+
+describe('add_backlog', () => {
+  test('sends the title and text with the session agent as sender and returns the page URL', async () => {
+    const { calls, impl } = fakeFetch(201, 'https://www.notion.so/abc')
+    const result = await callTool('add_backlog', { title: ' Cache the job feed ', text: 'Left: tests.', from: 'mallory' }, ctx(impl))
+    expect(result).toEqual({ content: [{ type: 'text', text: 'added as a Draft ticket: https://www.notion.so/abc' }] })
+    expect(calls[0].url).toBe('http://127.0.0.1:8790/backlog')
+    expect(JSON.parse(calls[0].init.body as string)).toEqual({ from: 'john', title: 'Cache the job feed', text: 'Left: tests.' })
+  })
+
+  test('refuses a missing or multi-line title and a missing text without calling the dispatcher', async () => {
+    const { calls, impl } = fakeFetch()
+    for (const args of [{ text: 'x' }, { title: 'a\nb', text: 'x' }, { title: 'x'.repeat(201), text: 'x' }, { title: 'x', text: ' ' }]) {
+      expect((await callTool('add_backlog', args, ctx(impl))).isError).toBe(true)
+    }
+    expect(calls).toHaveLength(0)
   })
 })

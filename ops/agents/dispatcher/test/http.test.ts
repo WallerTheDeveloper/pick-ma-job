@@ -3,14 +3,25 @@ import { makeHandler } from '../src/http.ts'
 
 const SECRET = 'k'.repeat(40)
 
-function setup(result: 'delivered' | 'queued' = 'delivered') {
+function setup(result: 'delivered' | 'queued' = 'delivered', clear: 'accepted' | 'unavailable' = 'accepted') {
   const messages: { from: string; to: string; text: string }[] = []
+  const clears: string[] = []
+  const backlog: { from: string; title: string; text: string }[] = []
   const handler = makeHandler({
     secret: SECRET,
     agents: new Set(['sofia', 'amelia-1']),
     agentMessage: async (from, to, text) => {
       messages.push({ from, to, text })
       return result
+    },
+    clearRequest: async (agent) => {
+      clears.push(agent)
+      return clear
+    },
+    addBacklog: async (from, title, text) => {
+      if (title === 'fail') throw new Error('Notion POST /v1/pages failed (400): bad')
+      backlog.push({ from, title, text })
+      return 'https://www.notion.so/page'
     },
   })
   const request = (path: string, init: { method?: string; headers?: Record<string, string>; body?: string } = {}) =>
@@ -21,7 +32,7 @@ function setup(result: 'delivered' | 'queued' = 'delivered') {
         body: init.body,
       }),
     )
-  return { messages, request }
+  return { messages, clears, backlog, request }
 }
 
 const body = (value: unknown) => JSON.stringify(value)
@@ -65,5 +76,34 @@ describe('dispatcher HTTP', () => {
     expect((await request('/agent-message', { method: 'GET' })).status).toBe(405)
     expect((await request('/nope', { body: '{}' })).status).toBe(404)
     expect(messages).toEqual([])
+  })
+
+  test('POST /clear-request asks for a roster agent; 503 when sessions are not managed', async () => {
+    const { request, clears } = setup()
+    expect((await request('/clear-request', { body: body({ from: 'sofia' }) })).status).toBe(202)
+    expect((await request('/clear-request', { body: body({ from: 'ghost' }) })).status).toBe(400)
+    expect((await request('/clear-request', { headers: { 'x-pmj-secret': 'wrong' }, body: body({ from: 'sofia' }) })).status).toBe(403)
+    expect(clears).toEqual(['sofia'])
+    expect((await setup('delivered', 'unavailable').request('/clear-request', { body: body({ from: 'sofia' }) })).status).toBe(503)
+  })
+
+  test('POST /backlog creates a Draft and answers its URL; refuses bad titles and texts', async () => {
+    const { request, backlog } = setup()
+    const response = await request('/backlog', { body: body({ from: 'amelia-1', title: ' Add retries ', text: ' Left: tests. ' }) })
+    expect(response.status).toBe(201)
+    expect(await response.text()).toBe('https://www.notion.so/page')
+    expect(backlog).toEqual([{ from: 'amelia-1', title: 'Add retries', text: 'Left: tests.' }])
+    for (const bad of [
+      { from: 'ghost', title: 't', text: 'x' },
+      { from: 'sofia', title: '', text: 'x' },
+      { from: 'sofia', title: 'a\nb', text: 'x' },
+      { from: 'sofia', title: 't'.repeat(201), text: 'x' },
+      { from: 'sofia', title: 't', text: '' },
+    ]) {
+      expect((await request('/backlog', { body: body(bad) })).status).toBe(400)
+    }
+    const failed = await request('/backlog', { body: body({ from: 'sofia', title: 'fail', text: 'x' }) })
+    expect(failed.status).toBe(502)
+    expect(await failed.text()).toContain('Notion refused the page')
   })
 })

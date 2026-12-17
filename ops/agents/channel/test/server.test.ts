@@ -110,7 +110,7 @@ describe('pmj-events server', () => {
 
   test('message_agent goes to the dispatcher with the secret and this agent as sender', async () => {
     const tools = await client.listTools()
-    expect(tools.tools.map((t) => t.name)).toEqual(['message_agent'])
+    expect(tools.tools.map((t) => t.name)).toEqual(['message_agent', 'clear_context', 'add_backlog'])
     const result = await client.callTool({ name: 'message_agent', arguments: { to: 'sofia', text: 'hi', from: 'x' } })
     expect(result.isError).toBeFalsy()
     expect(dispatched).toEqual([{ secret: SECRET, body: { from: 'john', to: 'sofia', text: 'hi' } }])
