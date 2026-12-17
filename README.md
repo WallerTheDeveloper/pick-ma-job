@@ -413,6 +413,20 @@ Contributions are welcome! Here's how to get involved:
 
 ---
 
+## 🤖 Agent Team
+
+- **Lead** — entry point: questions about the team and BMAD, and which agent to ask
+- **Mary** — business analyst: market, domain and competitor research
+- **John** — product manager: requirements and PRDs
+- **Sally** — UX designer: UX and visual design
+- **Winston** — architect: technical architecture and design decisions
+- **Sofia** — product owner: writes and refines agent tickets
+- **Amelia 1**, **Amelia 2** — developers: implement approved agent tickets
+- **Murat** — test architect: test strategy and test reviews
+- **Smithy** — toolsmith: builds new agents and skills for the team
+
+---
+
 ## ⚙️ Configuration Reference
 
 ### `configs/settings.json`
