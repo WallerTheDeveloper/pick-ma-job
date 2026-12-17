@@ -262,7 +262,32 @@ def test_other_agents_keep_the_step_1_rules() -> None:
 def test_settings_files_are_valid_json_with_known_keys() -> None:
     import json
 
+    session_keys = {
+        "enabledPlugins", "disableClaudeAiConnectors", "enableArtifact",
+        "syncClaudeAiPlugins", "syncClaudeAiSkills",
+    }
     for name in ("agent-settings.json", "role-readonly.json", "role-workflow.json"):
         data = json.loads((CLAUDE_DIR / name).read_text(encoding="utf-8"))
-        assert set(data) == {"permissions"}
+        expected = {"permissions"} | (session_keys if name == "agent-settings.json" else set())
+        assert set(data) == expected
         assert set(data["permissions"]) <= {"defaultMode", "allow", "deny"}
+
+
+def test_agent_sessions_load_only_the_launchers_plugin_and_servers() -> None:
+    import re
+
+    launcher = (CLAUDE_DIR.parent / "launch.sh").read_text(encoding="utf-8")
+    plugin = re.search(r'^PLUGIN="([^"]+)"$', launcher, re.MULTILINE)
+    assert plugin is not None
+    for name in ("amelia-1", "john"):
+        agent = roster.find_agent(roster.load_roster(ROSTER_FILE), name)
+        settings = roster.merged_settings(
+            CLAUDE_DIR, agent, f"/home/pmj/pmj/agents/{name}", f"/home/pmj/pmj/slots/{name}"
+        )
+        # The launcher turns the plugin off in user settings, so this is where agents get it.
+        assert settings["enabledPlugins"] == {plugin.group(1): True}
+        # Nothing from the human's claude.ai account loads in an agent session.
+        assert settings["disableClaudeAiConnectors"] is True
+        assert settings["enableArtifact"] is False
+        assert settings["syncClaudeAiPlugins"] is False
+        assert settings["syncClaudeAiSkills"] is False

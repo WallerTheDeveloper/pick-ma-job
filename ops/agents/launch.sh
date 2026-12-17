@@ -290,6 +290,15 @@ cmd_setup() {
   else
     claude plugin install "$PLUGIN"
   fi
+  # Only agent sessions load the plugin: each agent's --settings enables it. A plain `claude`
+  # run as this user would start it without a bot token, and after that failure Claude Code
+  # skips the plugin in every session of this user for 15 minutes.
+  local disabled
+  if disabled="$(claude plugin disable "$PLUGIN" --scope user --json 2>/dev/null)"; then
+    say "Telegram plugin turned off outside agent sessions."
+  elif ! grep -qF '"alreadyInGoalState":true' <<<"$disabled"; then
+    die "could not turn off $PLUGIN in user settings: ${disabled:-no output} (needs Claude Code 2.1.268 or later)"
+  fi
 
   # Every agent worktree shares this clone's config, so the hook and the credential helper
   # apply in all of them. The empty helper first clears helpers from other git config files.
