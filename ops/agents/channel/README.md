@@ -3,7 +3,8 @@
 A Claude Code [channel](https://code.claude.com/docs/en/channels-reference) for the agent team. Each agent session starts its own copy as an MCP server over stdio.
 
 - **Events in.** The dispatcher POSTs to `http://127.0.0.1:$PMJ_EVENTS_PORT/event`, and the event reaches the agent's session as `<channel source="pmj-events" type="..." ticket="..." pr="...">text</channel>`.
-- **Messages between agents.** The `message_agent(to, text)` tool POSTs `{from, to, text}` to the dispatcher's `/agent-message`, which delivers it to the other agent's channel as an `agent_message` event. `from` is always this session's `PMJ_AGENT_NAME`, never a value Claude passes.
+- **Messages between agents.** The `message_agent(to, text)` tool POSTs `{from, to, text}` to the dispatcher's `/agent-message`, which delivers it to the other agent's channel as an `agent_message` event, starting that agent first if it is stopped. `from` is always this session's `PMJ_AGENT_NAME`, never a value Claude passes.
+- **Clearing and backlog.** `clear_context()` POSTs `{from}` to the dispatcher's `/clear-request`; the dispatcher types `/clear` into this session once the turn ends. Agents call it when their human sends `/clear` in Telegram. `add_backlog(title, text)` POSTs `{from, title, text}` to `/backlog`, which creates an Agent ticket in Draft and answers its URL. Agents call it on `prepare_clear`. Both paths come from `PMJ_DISPATCHER_URL`.
 - **No permission relay.** The server doesn't declare `claude/channel/permission`, so permission prompts go to the human over Telegram only.
 
 `launch.sh` loads it for every agent with a `port` in `agents.toml`: `setup` installs it and creates the secret file, and `start` adds it to the agent's MCP config and passes `--dangerously-load-development-channels server:pmj-events`.

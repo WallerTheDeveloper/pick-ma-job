@@ -6,6 +6,8 @@ import { parseTouches, type Editor, type Ticket } from './rules.ts'
 export const NOTION_VERSION = '2026-03-11'
 const TIMEOUT_MS = 30_000
 const MAX_TEXT = 2000
+/** Notion takes at most 100 blocks in one request. */
+const MAX_BLOCKS = 100
 
 /** Property names of the Tickets database (see _bmad/custom/ticketing-store-config.toml). */
 export const PROPS = {
@@ -56,6 +58,16 @@ export function parsePage(page: Json): TicketPage {
     },
     lastEditedBy: typeof page.last_edited_by?.id === 'string' ? page.last_edited_by.id : null,
   }
+}
+
+/** Text -> paragraphs of at most 2000 characters, Notion's limit for one rich text item. */
+export function paragraphs(text: string): string[] {
+  const out: string[] = []
+  for (const part of text.split(/\n{2,}/)) {
+    const trimmed = part.trim()
+    for (let i = 0; i < trimmed.length; i += MAX_TEXT) out.push(trimmed.slice(i, i + MAX_TEXT))
+  }
+  return out.slice(0, MAX_BLOCKS)
 }
 
 export function sameId(a: string, b: string): boolean {
@@ -139,6 +151,24 @@ export class Notion {
     await this.request('PATCH', `/v1/pages/${pageId}`, {
       properties: { [PROPS.status]: { status: { name: status } } },
     })
+  }
+
+  /** Creates an Agent ticket in Draft with only a Name and a note. Returns the page's URL. */
+  async createDraft(dataSource: string, title: string, body: string): Promise<string> {
+    const result = await this.request('POST', '/v1/pages', {
+      parent: { type: 'data_source_id', data_source_id: dataSource },
+      properties: {
+        [PROPS.name]: { title: [{ type: 'text', text: { content: title.slice(0, MAX_TEXT) } }] },
+        [PROPS.origin]: { select: { name: 'Agent' } },
+        [PROPS.status]: { status: { name: 'Draft' } },
+      },
+      children: paragraphs(body).map((content) => ({
+        object: 'block',
+        type: 'paragraph',
+        paragraph: { rich_text: [{ type: 'text', text: { content } }] },
+      })),
+    })
+    return String(result.url ?? result.id)
   }
 
   async comment(pageId: string, text: string): Promise<void> {

@@ -131,14 +131,44 @@ export async function sendAgentMessage(
   message: AgentMessage,
   fetchImpl: typeof fetch = fetch,
 ): Promise<void> {
+  await postToDispatcher(url, secret, message, fetchImpl)
+}
+
+/** Another path on the dispatcher, such as /backlog, from PMJ_DISPATCHER_URL (…/agent-message). */
+export function dispatcherEndpoint(dispatcherUrl: string, path: string): string {
+  return new URL(path, dispatcherUrl).toString()
+}
+
+/** POSTs a JSON body to the dispatcher and resolves with its answer's text. */
+export async function postToDispatcher(
+  url: string,
+  secret: string,
+  body: object,
+  fetchImpl: typeof fetch = fetch,
+): Promise<string> {
   const response = await fetchImpl(url, {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-pmj-secret': secret },
-    body: JSON.stringify(message),
+    body: JSON.stringify(body),
   })
-  if (!response.ok) {
-    throw new EventError(`dispatcher refused the message (${response.status}): ${await response.text()}`)
+  const text = await response.text()
+  if (!response.ok) throw new EventError(`the dispatcher refused it (${response.status}): ${text}`)
+  return text
+}
+
+export const MAX_TITLE_CHARS = 200
+
+/** Validates add_backlog's arguments. */
+export function buildBacklog(from: string, args: unknown): { from: string; title: string; text: string } {
+  const input = (typeof args === 'object' && args !== null ? args : {}) as Record<string, unknown>
+  const title = typeof input.title === 'string' ? input.title.trim() : ''
+  if (title === '') throw new EventError('title is required')
+  if (title.length > MAX_TITLE_CHARS || /[\r\n]/.test(title)) {
+    throw new EventError(`title must be one line of at most ${MAX_TITLE_CHARS} characters`)
   }
+  if (typeof input.text !== 'string' || input.text.trim() === '') throw new EventError('text is required')
+  if (input.text.length > MAX_TEXT_CHARS) throw new EventError('text is too long')
+  return { from, title, text: input.text }
 }
 
 /** The dispatcher URL must stay on this machine, because the secret goes with every call. */

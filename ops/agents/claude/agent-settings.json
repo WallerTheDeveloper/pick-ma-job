@@ -6,10 +6,15 @@
   "enableArtifact": false,
   "syncClaudeAiPlugins": false,
   "syncClaudeAiSkills": false,
+  "awaySummaryEnabled": false,
+  "promptSuggestionEnabled": false,
+  "idleCompaction": false,
   "permissions": {
     "defaultMode": "default",
     "allow": [
       "mcp__pmj-events__message_agent",
+      "mcp__pmj-events__clear_context",
+      "mcp__pmj-events__add_backlog",
       "mcp__plugin_telegram_telegram__*",
       "Bash(uv run *_bmad/scripts/*)",
       "Bash(uv run *.claude/skills/*)",

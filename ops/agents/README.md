@@ -4,17 +4,17 @@ Ten BMAD agents run on a Windows PC, inside WSL2. Each agent is its own Claude C
 
 Step 1, in place: the agents chat, read and research. Step 2 adds the ticket workflow, see "Workflow agents" below, and `dispatcher/`, which polls Notion and GitHub and starts the work. The launcher runs the dispatcher and gives every agent the pmj-events channel. The design is in the project's `knowledge/claude/tasks/agent-team/PLAN.md`.
 
-| Agent | BMAD skill | Ask it for |
-|---|---|---|
-| lead | `bmad` | questions about the team and BMAD, and which agent to ask |
-| mary | `bmad-agent-analyst` | market, domain and competitor research |
-| john | `bmad-agent-pm` | requirements and PRDs |
-| sally | `bmad-agent-ux-designer` | UX and visual design |
-| winston | `bmad-agent-architect` | architecture and design decisions |
-| sofia | `bmad-agent-po` | agent tickets |
-| amelia-1, amelia-2 | `bmad-agent-dev` | implementing approved tickets |
-| murat | `bmad-tea` | test strategy and test reviews |
-| smithy | `bmad-toolsmith` | new agents and skills for the team |
+| Agent | BMAD skill | Model | Ask it for |
+|---|---|---|---|
+| lead | `bmad` | Sonnet | questions about the team and BMAD, and which agent to ask |
+| mary | `bmad-agent-analyst` | Sonnet | market, domain and competitor research |
+| john | `bmad-agent-pm` | Sonnet | requirements and PRDs |
+| sally | `bmad-agent-ux-designer` | Sonnet | UX and visual design |
+| winston | `bmad-agent-architect` | Opus | architecture and design decisions |
+| sofia | `bmad-agent-po` | Sonnet | agent tickets |
+| amelia-1, amelia-2 | `bmad-agent-dev` | Opus | implementing approved tickets |
+| murat | `bmad-tea` | Sonnet | test strategy and test reviews |
+| smithy | `bmad-toolsmith` | Sonnet | new agents and skills for the team |
 
 The roster is `agents.toml`. Every agent follows `prompts/team-rules.md`, with `prompts/rules-workflow.md` or `prompts/rules-readonly.md` for its role. Its permission rules are `claude/agent-settings.json` plus `claude/role-workflow.json` or `claude/role-readonly.json`, merged into one file at each start.
 
@@ -34,6 +34,7 @@ The roster is `agents.toml`. Every agent follows `prompts/team-rules.md`, with `
 | `~/.config/pmj-agents/events-secret` | The secret the dispatcher and the agents' channels share. `launch.sh setup` creates it. Mode 600. |
 | `~/.local/state/pmj-agents/state.json` | The dispatcher's state: queue, slot assignments, undelivered events. Mode 600. |
 | `~/.local/state/pmj-agents/dispatcher.log` | The dispatcher's log. |
+| `~/.local/state/pmj-agents/activity/<name>` | Whether the agent's session is busy or idle, and since when, written by `claude/hooks/activity.sh`. |
 
 No secret is stored in the repo.
 
@@ -75,7 +76,7 @@ No secret is stored in the repo.
 12. In Telegram, open each bot and press **Start** once. A bot can't send the first message to someone who never started it.
 13. **GitHub (workflow agents and the dispatcher):** with the machine account invited to the repo with Write access, create a classic token with only the `public_repo` scope while signed in as that account, then run `launch.sh set-github-token` and paste it. Input is hidden. It checks the token with GitHub, stores it as `GH_TOKEN`, and makes the machine account the commit author in `~/pmj/repo`. Fine-grained tokens can't act on a repo where the account is only a collaborator.
 14. **Notion:** see "Notion" below.
-15. `launch.sh start`. It starts the dispatcher, if `NOTION_TOKEN` and `GH_TOKEN` are set, and then every agent. Each agent sends you `<Name> online.` in its own chat. `launch.sh status` shows each window and whether its bot and channel are up.
+15. `launch.sh start`. It starts the dispatcher, if `NOTION_TOKEN` and `GH_TOKEN` are set. Agents start when they are needed (see "Saving Claude usage"): write to any bot and that agent answers in about a minute. `launch.sh start --all` starts every agent at once. `launch.sh status` shows each window and whether its bot and channel are up.
 
 **Autostart after reboot**
 16. In Windows, create a logon task:
@@ -88,11 +89,13 @@ No secret is stored in the repo.
 
 | Command | Does |
 |---|---|
-| `launch.sh status` | One line per agent: tmux window, bot, token, Notion tools, pmj-events channel. Then the dispatcher: window and `/health`. |
+| `launch.sh status` | One line per agent: tmux window, bot, token, Notion tools, pmj-events channel, model, and activity (`busy`, `idle`, `started` or `cleared`, with minutes since). Then the dispatcher: window and `/health`. |
 | `launch.sh attach` | Opens the tmux session (detach with `Ctrl-b d`) |
 | `launch.sh restart <name>` | Restarts one agent; `restart dispatcher` restarts the dispatcher |
 | `launch.sh stop` | Stops the dispatcher and every agent |
-| `launch.sh start` | Starts the dispatcher and every agent that isn't running |
+| `launch.sh start` | Starts the dispatcher, which starts agents when they are needed |
+| `launch.sh start <name>`, `start --all` | Starts one agent, or every agent, now |
+| `launch.sh clear <name>` | Types `/clear` into a running agent's session. Prefer `/clear` in the agent's Telegram chat, which waits for the current turn to end. |
 
 **Development channels prompt.** pmj-events isn't on Claude Code's channel allowlist during the research preview, so each agent loads it with `--dangerously-load-development-channels server:pmj-events`, and Claude Code asks for confirmation at every start. The launcher answers it, but only after it reads the warning on the agent's screen and finds no channel named except `server:pmj-events`. Otherwise it prints `answer it yourself` and leaves the prompt for you: run `launch.sh attach`, open the agent's window and choose **I am using this for local development**.
 
@@ -113,6 +116,19 @@ Every agent is also denied file edits in `~/pmj/repo`, the clone the launcher ru
 **Add an agent:** add an entry to `agents.toml` (by PR), create a bot, then run `launch.sh setup`, `launch.sh set-token <name>` and `launch.sh start <name>`.
 
 **Rotate a token:** send `/revoke` to @BotFather, then run `launch.sh set-token <name>` and `launch.sh restart <name>`.
+
+## Saving Claude usage
+
+The team shares one Claude Pro plan, so each of these keeps turns and context small. They need Claude Code 2.1.335 or later; `launch.sh start` warns when it's older (`claude update`).
+
+- **Model per agent.** `model` in `agents.toml` is passed as `--model`: Opus for winston, amelia-1 and amelia-2, Sonnet for the rest. Sonnet 5.5's API price per token is half of Opus 5.5's ($2 and $10 against $4 and $20 per million input and output tokens). `bmad-build-auto` runs its review subagents at the session's model (its `step-04-review.md`), so the Amelias' builds stay on Opus.
+- **No start-up turn.** An agent starts without a prompt and sends no `online` message. It loads its skill when its first message or event of a session arrives.
+- **Background features off.** `claude/agent-settings.json` sets `awaySummaryEnabled`, `promptSuggestionEnabled` and `idleCompaction` to `false`: no recap when you come back, no suggested next prompt, no compaction of an idle session. A long session still compacts automatically when its context is full.
+- **Agents run only when needed.** The dispatcher starts an agent when an event or another agent's message waits for it, or when you write to its bot while it's stopped (the bot answers `Starting <Name>.` and the agent gets your message once it runs). It stops an agent after 60 minutes without a turn (`PMJ_IDLE_STOP_MINUTES`), unless the agent owns a ticket, has events waiting, or is being cleared. A stopped agent's next session starts with an empty context.
+- **Clear after a ticket.** When a ticket is Done or Dropped, its Amelia and every agent she messaged while she held it get `prepare_clear`: each adds its unfinished work to the Tickets board as an Agent ticket in Draft with `add_backlog`, and once that turn ends, the dispatcher types `/clear` into its session. An agent that still works with another Amelia on another ticket keeps its context. Events that arrive meanwhile, such as the next `ticket_approved`, wait until the clear is done.
+- **`/clear` in Telegram.** Send `/clear` in an agent's chat: the agent asks the dispatcher to clear it, and the dispatcher types `/clear` once the turn ends. To a stopped agent, the bot answers that its next conversation starts fresh anyway.
+
+How it knows a session is idle: `claude/hooks/activity.sh` runs as a Claude Code hook (SessionStart, UserPromptSubmit, PreToolUse, Stop, StopFailure, Interrupt) and writes `busy`, `idle`, `started` or `cleared` with the time to `~/.local/state/pmj-agents/activity/<name>`. It prints nothing, so it adds nothing to the context. Details are in `dispatcher/README.md`.
 
 ## Workflow agents
 
@@ -141,6 +157,11 @@ Reading tickets runs without a prompt. Workflow agents also update tickets and c
 
 ## Cost (ESTIMATE)
 
-There are no new subscriptions: Telegram bots, BMAD and tmux are free, and the agents use the Claude Pro plan that's already paid. Idle sessions use no Claude usage. Every start costs each agent one short turn (loading its skill and sending one message), so 10 turns per full start, all from Pro's shared limits.
+There are no new subscriptions: Telegram bots, BMAD and tmux are free, and the agents use the Claude Pro plan that's already paid, so this costs $0 a month. Idle sessions use no Claude usage, and a start costs none: the first turn happens only when a message or an event arrives.
+
+Claude usage, from the `/usage` screen of 2026-12-17 (FACT, from the human): 52% of the week used by day 3; by skill, `bmad-agent-dev` 12%, `bmad-agent-po` 7%, `bmad-agent-ux-designer` 5%, and `bmad-tea`, `bmad-agent-architect`, `bmad-agent-analyst`, `bmad-agent-pm` and `bmad-toolsmith` 4% each.
+- **Models (ESTIMATE).** Assumes Pro counts usage in proportion to API price, which Anthropic doesn't publish. The skills moved to Sonnet add up to 7 + 5 + 4 × 4 = 28% of the week; at half the price per token that becomes 14%, so the week's usage falls by about 14 points, plus the lead's share, which `/usage` doesn't list by skill.
+- **Clearing (ESTIMATE).** Each turn re-reads the whole context, mostly from the cache. A turn after a clear reads about S tokens (system prompt, rules and tools) instead of S + H (the conversation so far), so a cleared agent's turns cost S / (S + H) of what they did. With S = 30K and H = 150K, that is one sixth.
+- **Start-up turns.** 10 fewer turns for each full start.
 
 The dispatcher uses no Claude usage and calls only free API tiers, so it adds $0 a month; its call volume is in `dispatcher/README.md`.

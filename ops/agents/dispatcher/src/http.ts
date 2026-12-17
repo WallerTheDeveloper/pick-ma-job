@@ -1,24 +1,54 @@
-// The dispatcher's HTTP side on 127.0.0.1: agents' channels POST messages for other agents here.
+// The dispatcher's HTTP side on 127.0.0.1. Agents' channels POST here: messages for other agents
+// (/agent-message), a request to clear the agent's own context (/clear-request) and unfinished
+// work to keep as a Draft ticket (/backlog).
 
 import { AGENT_NAME, checkRequest, MAX_BODY_BYTES, MAX_TEXT_CHARS } from '../../channel/src/core.ts'
+
+export const MAX_TITLE_CHARS = 200
 
 export type HandlerOptions = {
   secret: string
   agents: Set<string>
   agentMessage: (from: string, to: string, text: string) => Promise<'delivered' | 'queued'>
+  clearRequest: (agent: string) => Promise<'accepted' | 'unavailable'>
+  addBacklog: (from: string, title: string, text: string) => Promise<string>
 }
 
 export class MessageError extends Error {}
 
-export function parseAgentMessage(raw: unknown, agents: Set<string>): { from: string; to: string; text: string } {
+function objectBody(raw: unknown): Record<string, unknown> {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new MessageError('body must be a JSON object')
-  const body = raw as Record<string, unknown>
-  for (const key of ['from', 'to'] as const) {
-    const value = body[key]
-    if (typeof value !== 'string' || !AGENT_NAME.test(value) || !agents.has(value)) {
-      throw new MessageError(`${key} must be an agent in the roster`)
-    }
+  return raw as Record<string, unknown>
+}
+
+function rosterAgent(body: Record<string, unknown>, key: string, agents: Set<string>): string {
+  const value = body[key]
+  if (typeof value !== 'string' || !AGENT_NAME.test(value) || !agents.has(value)) {
+    throw new MessageError(`${key} must be an agent in the roster`)
   }
+  return value
+}
+
+export function parseClearRequest(raw: unknown, agents: Set<string>): { from: string } {
+  return { from: rosterAgent(objectBody(raw), 'from', agents) }
+}
+
+export function parseBacklog(raw: unknown, agents: Set<string>): { from: string; title: string; text: string } {
+  const body = objectBody(raw)
+  const from = rosterAgent(body, 'from', agents)
+  const title = typeof body.title === 'string' ? body.title.trim() : ''
+  if (title === '') throw new MessageError('title is required')
+  if (title.length > MAX_TITLE_CHARS || /[\r\n]/.test(title)) {
+    throw new MessageError(`title must be one line of at most ${MAX_TITLE_CHARS} characters`)
+  }
+  if (typeof body.text !== 'string' || body.text.trim() === '') throw new MessageError('text is required')
+  if (body.text.length > MAX_TEXT_CHARS) throw new MessageError('text is too long')
+  return { from, title, text: body.text.trim() }
+}
+
+export function parseAgentMessage(raw: unknown, agents: Set<string>): { from: string; to: string; text: string } {
+  const body = objectBody(raw)
+  for (const key of ['from', 'to'] as const) rosterAgent(body, key, agents)
   if (body.from === body.to) throw new MessageError('an agent cannot message itself')
   if (typeof body.text !== 'string' || body.text.trim() === '') throw new MessageError('text is required')
   if (body.text.length > MAX_TEXT_CHARS) throw new MessageError('text is too long')
@@ -33,7 +63,9 @@ export function makeHandler(options: HandlerOptions): (req: Request) => Promise<
     if (refusal) return new Response(refusal.reason, { status: refusal.status })
     if (isHealth) return new Response('ok')
 
-    if (url.pathname !== '/agent-message') return new Response('not found', { status: 404 })
+    if (!['/agent-message', '/clear-request', '/backlog'].includes(url.pathname)) {
+      return new Response('not found', { status: 404 })
+    }
     if (req.method !== 'POST') return new Response('POST only', { status: 405 })
     if (Number(req.headers.get('content-length') ?? '0') > MAX_BODY_BYTES) {
       return new Response('body too large', { status: 413 })
@@ -41,13 +73,34 @@ export function makeHandler(options: HandlerOptions): (req: Request) => Promise<
     const body = await req.text()
     if (body.length > MAX_BODY_BYTES) return new Response('body too large', { status: 413 })
 
-    let parsed: { from: string; to: string; text: string }
+    let raw: unknown
     try {
-      parsed = parseAgentMessage(JSON.parse(body), options.agents)
-    } catch (err) {
-      return new Response(err instanceof MessageError ? err.message : 'body must be JSON', { status: 400 })
+      raw = JSON.parse(body)
+    } catch {
+      return new Response('body must be JSON', { status: 400 })
     }
-    const result = await options.agentMessage(parsed.from, parsed.to, parsed.text)
-    return new Response(result, { status: result === 'delivered' ? 200 : 202 })
+    try {
+      if (url.pathname === '/clear-request') {
+        const { from } = parseClearRequest(raw, options.agents)
+        const result = await options.clearRequest(from)
+        return result === 'accepted'
+          ? new Response('accepted', { status: 202 })
+          : new Response('the dispatcher does not run agent sessions (PMJ_MANAGE_AGENTS=0)', { status: 503 })
+      }
+      if (url.pathname === '/backlog') {
+        const { from, title, text } = parseBacklog(raw, options.agents)
+        try {
+          return new Response(await options.addBacklog(from, title, text), { status: 201 })
+        } catch (err) {
+          return new Response(`Notion refused the page: ${err instanceof Error ? err.message : String(err)}`, { status: 502 })
+        }
+      }
+      const parsed = parseAgentMessage(raw, options.agents)
+      const result = await options.agentMessage(parsed.from, parsed.to, parsed.text)
+      return new Response(result, { status: result === 'delivered' ? 200 : 202 })
+    } catch (err) {
+      if (err instanceof MessageError) return new Response(err.message, { status: 400 })
+      throw err
+    }
   }
 }

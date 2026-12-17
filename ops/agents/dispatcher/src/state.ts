@@ -16,6 +16,16 @@ export type AgentEvent = {
 export type OutboxEntry = { id: number; agent: string; event: AgentEvent; attempts: number; queuedAt: string }
 export type QueueEntry = { page: string; since: string; blocker: string | null }
 
+/** A /clear the dispatcher types into an agent's session once the session is idle. */
+export type ClearRequest = {
+  reason: string
+  requestedAt: string
+  /** Events from this outbox id on wait until the clear is done; earlier ones are delivered first. */
+  holdFrom: number
+  /** When /clear was typed; null until then. */
+  typedAt: string | null
+}
+
 export type State = {
   version: 1
   /** false until the first poll has recorded the board as it was. */
@@ -31,12 +41,30 @@ export type State = {
   /** Events not yet delivered, oldest first. */
   outbox: OutboxEntry[]
   nextId: number
+  /** Notion page id -> agents that exchanged messages with the ticket's developer while it ran. */
+  involved: Record<string, string[]>
+  /** Agent -> a pending /clear. */
+  clears: Record<string, ClearRequest>
+  /** Agent -> when an event was last delivered to it. */
+  lastDelivered: Record<string, string>
 }
 
 export class StateError extends Error {}
 
 export function emptyState(): State {
-  return { version: 1, seeded: false, statuses: {}, queue: [], assignments: {}, seenFeedback: {}, outbox: [], nextId: 1 }
+  return {
+    version: 1,
+    seeded: false,
+    statuses: {},
+    queue: [],
+    assignments: {},
+    seenFeedback: {},
+    outbox: [],
+    nextId: 1,
+    involved: {},
+    clears: {},
+    lastDelivered: {},
+  }
 }
 
 export function loadState(path: string): State {

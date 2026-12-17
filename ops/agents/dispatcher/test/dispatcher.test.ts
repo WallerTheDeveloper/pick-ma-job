@@ -1,9 +1,23 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
+import type { Activity } from '../src/control.ts'
 import { Dispatcher, feedbackText, httpTransport, type Delivery } from '../src/dispatcher.ts'
 import type { Feedback, PullRequest } from '../src/github.ts'
 import type { TicketPage } from '../src/notion.ts'
 import type { Editor, Ticket } from '../src/rules.ts'
 import { emptyState, type AgentEvent, type State } from '../src/state.ts'
+import type { Pending } from '../src/telegram.ts'
+
+const T0 = Date.parse('2026-12-16T12:00:00Z')
+const MINUTE = 60_000
+const AGENTS = {
+  lead: 'Lead',
+  mary: 'Mary',
+  john: 'John',
+  winston: 'Winston',
+  sofia: 'Sofia',
+  'amelia-1': 'Amelia',
+  'amelia-2': 'Amelia',
+}
 
 function ticket(id: string, number: number, overrides: Partial<Ticket> = {}): Ticket {
   return {
@@ -36,6 +50,18 @@ class World {
   notionDown = false
   state: State = emptyState()
   saves = 0
+  drafts: { title: string; body: string }[] = []
+  // Sessions, for a dispatcher that runs them (managed).
+  time = T0
+  running = new Set<string>()
+  activity = new Map<string, Activity>()
+  control: string[] = []
+  startFails = new Set<string>()
+  clearTakes = true
+  telegram = new Map<string, Pending>()
+  polled: string[] = []
+  confirmed: string[] = []
+  told: { agent: string; text: string }[] = []
 
   set(t: Ticket, editor = 'human'): void {
     this.pages.set(t.id, { ticket: { ...t }, editor })
@@ -47,8 +73,54 @@ class World {
   events(agent?: string): AgentEvent[] {
     return this.delivered.filter((d) => !agent || d.agent === agent).map((d) => d.event)
   }
+  /** The agent's session ran a turn that ended now. */
+  turn(agent: string): void {
+    this.activity.set(agent, { state: 'idle', at: this.time })
+  }
+  later(ms: number): void {
+    this.time += ms
+  }
 
-  dispatcher(): Dispatcher {
+  dispatcher(managed = false, idleStopMs?: number): Dispatcher {
+    const reachable = (agent: string): boolean => !this.down.has(agent) && (!managed || this.running.has(agent))
+    const sessions = managed
+      ? {
+          control: {
+            running: async () => new Set(this.running),
+            start: async (agent: string) => {
+              this.control.push(`start ${agent}`)
+              if (this.startFails.has(agent)) return `${agent}: skipped, no bot token (run: launch.sh set-token ${agent})`
+              this.running.add(agent)
+              this.activity.set(agent, { state: 'started', at: this.time })
+              return `${agent}: started`
+            },
+            stop: async (agent: string) => {
+              this.control.push(`stop ${agent}`)
+              this.running.delete(agent)
+            },
+            clear: async (agent: string) => {
+              this.control.push(`clear ${agent}`)
+              if (this.clearTakes) this.activity.set(agent, { state: 'cleared', at: this.time })
+            },
+            activity: (agent: string) => this.activity.get(agent) ?? null,
+          },
+          telegram: {
+            pending: async (agent: string) => {
+              this.polled.push(agent)
+              return this.telegram.get(agent) ?? null
+            },
+            confirm: async (agent: string, lastId: number) => {
+              this.confirmed.push(`${agent} ${lastId}`)
+              this.telegram.delete(agent)
+            },
+            tell: async (agent: string, text: string) => {
+              this.told.push({ agent, text })
+            },
+          },
+          agents: AGENTS,
+          ...(idleStopMs === undefined ? {} : { idleStopMs }),
+        }
+      : {}
     return new Dispatcher({
       dataSource: 'ds',
       developers: ['amelia-1', 'amelia-2'],
@@ -73,6 +145,10 @@ class World {
         comment: async (page, text) => {
           this.comments.push({ page, text })
         },
+        createDraft: async (_dataSource, title, body) => {
+          this.drafts.push({ title, body })
+          return `https://www.notion.so/draft-${this.drafts.length}`
+        },
       },
       github: {
         login: async () => 'pmj-bot',
@@ -90,18 +166,19 @@ class World {
       },
       transport: {
         deliver: async (agent, event): Promise<Delivery> => {
-          if (this.down.has(agent)) return 'failed'
+          if (!reachable(agent)) return 'failed'
           this.delivered.push({ agent, event })
           return 'delivered'
         },
-        isUp: async (agent) => !this.down.has(agent),
+        isUp: async (agent) => reachable(agent),
       },
       state: this.state,
       save: () => {
         this.saves++
       },
       log: (line) => this.logs.push(line),
-      now: () => new Date('2026-12-16T12:00:00Z'),
+      now: () => new Date(this.time),
+      ...sessions,
     })
   }
 }
@@ -450,6 +527,222 @@ describe('delivery', () => {
     world.notionDown = false
     await dispatcher.tick()
     expect(world.state.assignments.p1?.agent).toBe('amelia-1')
+  })
+})
+
+describe('sessions', () => {
+  function managed(running: string[], idleStopMs?: number): void {
+    for (const agent of running) world.running.add(agent)
+    dispatcher = world.dispatcher(true, idleStopMs)
+  }
+  const types = (agent: string) => world.events(agent).map((e) => `${e.type}${e.ticket ? ` ${e.ticket}` : ''}`)
+
+  test('an event for a stopped agent starts it, and the event goes out once it runs', async () => {
+    managed(['lead'])
+    await seeded()
+    expect(await dispatcher.agentMessage('lead', 'mary', 'research X')).toBe('queued')
+    await dispatcher.settled()
+    expect(world.control).toEqual(['start mary'])
+    await dispatcher.maintain()
+    expect(types('mary')).toEqual(['agent_message'])
+    expect(world.state.lastDelivered.mary).toBe(new Date(T0).toISOString())
+  })
+
+  test('a failed start alerts the lead once and is retried after two minutes', async () => {
+    managed(['lead'])
+    world.startFails.add('mary')
+    await seeded()
+    await dispatcher.agentMessage('lead', 'mary', 'x')
+    await dispatcher.settled()
+    await dispatcher.maintain()
+    await dispatcher.settled()
+    expect(world.control).toEqual(['start mary'])
+    expect(world.events('lead').map((e) => e.text)).toEqual([
+      'mary could not be started: mary: skipped, no bot token (run: launch.sh set-token mary). Run launch.sh status on the PC.',
+    ])
+    world.later(2 * MINUTE + 1)
+    await dispatcher.maintain()
+    await dispatcher.settled()
+    expect(world.control).toEqual(['start mary', 'start mary'])
+    expect(world.events('lead')).toHaveLength(1)
+  })
+
+  test('a running developer slot is handed a ticket first; a stopped one is started for the next', async () => {
+    managed(['amelia-2'])
+    await seeded(ticket('p1', 1), ticket('p2', 2))
+    world.status('p1', 'Approved')
+    await dispatcher.tick()
+    expect(world.state.assignments.p1!.agent).toBe('amelia-2')
+    world.status('p2', 'Approved')
+    await dispatcher.tick()
+    expect(world.state.assignments.p2!.agent).toBe('amelia-1')
+    await dispatcher.settled()
+    expect(world.control).toEqual(['start amelia-1'])
+    await dispatcher.maintain()
+    expect(types('amelia-1')).toEqual(['ticket_approved PMJ-2'])
+  })
+
+  test('Done: the owner and the agents it messaged save backlog, then get cleared; new work waits for the clear', async () => {
+    managed(['lead', 'winston', 'sofia', 'amelia-1', 'amelia-2'])
+    await seeded(ticket('p1', 1), ticket('p2', 2))
+    world.status('p1', 'Approved')
+    await dispatcher.tick()
+    await dispatcher.agentMessage('amelia-1', 'winston', 'which cache?')
+    await dispatcher.agentMessage('sofia', 'amelia-1', 'PMJ-1 Touches changed')
+    expect(world.state.involved).toEqual({ p1: ['winston', 'sofia'] })
+
+    world.status('p1', 'Done', 'bot')
+    world.status('p2', 'Approved')
+    world.down.add('amelia-2')
+    await dispatcher.tick()
+    expect(world.state.assignments.p2!.agent).toBe('amelia-1')
+    expect(types('amelia-1')).toEqual(['ticket_approved PMJ-1', 'agent_message', 'prepare_clear PMJ-1'])
+    expect(types('winston')).toEqual(['agent_message', 'prepare_clear PMJ-1'])
+    expect(types('sofia')).toEqual(['prepare_clear PMJ-1'])
+    expect(world.events('winston')[1]!.text).toContain('You worked with Amelia on it')
+    expect(world.state.involved).toEqual({})
+
+    // The prepare_clear turns haven't ended: nothing is typed yet.
+    await dispatcher.maintain()
+    expect(world.control).toEqual([])
+
+    world.later(MINUTE)
+    world.turn('amelia-1')
+    world.turn('winston')
+    world.activity.set('sofia', { state: 'busy', at: world.time })
+    await dispatcher.addBacklog('winston', 'Compare cache stores', 'Redis or SQLite: undecided.')
+    expect(world.drafts).toEqual([{ title: 'Compare cache stores', body: 'Redis or SQLite: undecided.\n\nAdded as backlog by Winston (winston).' }])
+    await dispatcher.maintain()
+    expect(world.control).toEqual([]) // idle for less than 5 seconds
+    world.later(6_000)
+    await dispatcher.maintain()
+    expect(world.control).toEqual(['clear amelia-1', 'clear winston'])
+    expect(types('amelia-1')).not.toContain('ticket_approved PMJ-2')
+
+    await dispatcher.maintain()
+    expect(types('amelia-1').at(-1)).toBe('ticket_approved PMJ-2')
+    expect(Object.keys(world.state.clears)).toEqual(['sofia'])
+  })
+
+  test('an agent that still works on another ticket keeps its context', async () => {
+    managed(['lead', 'amelia-1', 'amelia-2', 'winston'])
+    await seeded(ticket('p1', 1), ticket('p2', 2))
+    world.status('p1', 'Approved')
+    world.status('p2', 'Approved')
+    await dispatcher.tick()
+    await dispatcher.agentMessage('amelia-1', 'amelia-2', 'I changed the shared helper')
+    await dispatcher.agentMessage('winston', 'amelia-1', 'use the cache')
+    await dispatcher.agentMessage('winston', 'amelia-2', 'and you too')
+    world.status('p1', 'Done', 'bot')
+    await dispatcher.tick()
+    expect(Object.keys(world.state.clears)).toEqual(['amelia-1'])
+    expect(types('amelia-2')).not.toContain('prepare_clear PMJ-1')
+    expect(types('winston')).not.toContain('prepare_clear PMJ-1')
+    expect(world.logs.join('\n')).toContain('PMJ-1: winston still works on another ticket')
+  })
+
+  test('Dropped: ticket_dropped goes first, then prepare_clear, then the clear', async () => {
+    managed(['lead', 'amelia-1'])
+    await seeded(ticket('p1', 1))
+    world.status('p1', 'Approved')
+    await dispatcher.tick()
+    world.status('p1', 'Dropped')
+    await dispatcher.tick()
+    expect(types('amelia-1')).toEqual(['ticket_approved PMJ-1', 'ticket_dropped PMJ-1', 'prepare_clear PMJ-1'])
+    world.later(MINUTE)
+    world.turn('amelia-1')
+    world.later(6_000)
+    await dispatcher.maintain()
+    expect(world.control).toEqual(['clear amelia-1'])
+  })
+
+  test("a /clear the session doesn't confirm in a minute alerts the lead", async () => {
+    managed(['lead', 'mary'])
+    world.clearTakes = false
+    await seeded()
+    expect(await dispatcher.clearRequest('mary')).toBe('accepted')
+    world.later(MINUTE)
+    world.turn('mary')
+    world.later(6_000)
+    await dispatcher.maintain()
+    expect(world.control).toEqual(['clear mary'])
+    world.later(61_000)
+    await dispatcher.maintain()
+    expect(world.events('lead').at(-1)!.text).toContain("/clear was typed into mary's session")
+    expect(world.state.clears).toEqual({})
+  })
+
+  test('/clear from Telegram waits for the turn to end; a stopped agent needs no clear', async () => {
+    managed(['lead', 'mary'])
+    await seeded()
+    world.activity.set('mary', { state: 'busy', at: world.time })
+    await dispatcher.clearRequest('mary')
+    await dispatcher.clearRequest('john')
+    world.later(MINUTE)
+    await dispatcher.maintain()
+    expect(world.control).toEqual([])
+    expect(world.state.clears.john).toBeUndefined()
+    world.turn('mary')
+    world.later(6_000)
+    await dispatcher.maintain()
+    expect(world.control).toEqual(['clear mary'])
+    await dispatcher.maintain()
+    expect(world.state.clears).toEqual({})
+  })
+
+  test('without session control, a clear request is refused', async () => {
+    await seeded()
+    expect(await dispatcher.clearRequest('mary')).toBe('unavailable')
+  })
+
+  test('agents idle for an hour are stopped; owners, busy agents and agents with waiting events are not', async () => {
+    managed(['lead', 'mary', 'john', 'winston', 'amelia-1'])
+    await seeded(ticket('p1', 1))
+    world.status('p1', 'Approved')
+    await dispatcher.tick()
+    world.activity.set('lead', { state: 'idle', at: world.time - 30 * MINUTE })
+    world.activity.set('mary', { state: 'idle', at: world.time - 61 * MINUTE })
+    world.activity.set('john', { state: 'busy', at: world.time - 120 * MINUTE })
+    world.activity.set('winston', { state: 'started', at: world.time - 90 * MINUTE })
+    world.activity.set('amelia-1', { state: 'idle', at: world.time - 120 * MINUTE })
+    world.state.lastDelivered['amelia-1'] = new Date(world.time - 120 * MINUTE).toISOString()
+    await dispatcher.maintain()
+    expect(world.control).toEqual(['stop mary', 'stop winston'])
+  })
+
+  test('PMJ_IDLE_STOP_MINUTES=0 never stops an agent', async () => {
+    managed(['mary'], 0)
+    world.activity.set('mary', { state: 'idle', at: world.time - 600 * MINUTE })
+    await dispatcher.maintain()
+    expect(world.control).toEqual([])
+  })
+
+  test("a message from the human to a stopped agent's bot starts it; running agents' bots are never polled", async () => {
+    managed(['lead'])
+    world.telegram.set('mary', { lastId: 5, fromHuman: 1, onlyClear: false })
+    await dispatcher.maintain()
+    expect(world.polled).not.toContain('lead')
+    expect(world.told).toEqual([{ agent: 'mary', text: 'Starting Mary. It answers in a minute or so.' }])
+    expect(world.confirmed).toEqual([])
+    await dispatcher.settled()
+    expect(world.control).toEqual(['start mary'])
+    world.polled = []
+    await dispatcher.maintain()
+    expect(world.polled).not.toContain('mary')
+    expect(world.told).toHaveLength(1)
+  })
+
+  test("a lone /clear to a stopped agent is answered without starting it; strangers' updates are dropped", async () => {
+    managed([])
+    world.telegram.set('john', { lastId: 7, fromHuman: 1, onlyClear: true })
+    world.telegram.set('sofia', { lastId: 9, fromHuman: 0, onlyClear: false })
+    await dispatcher.maintain()
+    await dispatcher.settled()
+    expect(world.confirmed).toEqual(['john 7', 'sofia 9'])
+    expect(world.told).toEqual([
+      { agent: 'john', text: "John isn't running, so its next conversation starts with a fresh context anyway." },
+    ])
+    expect(world.control).toEqual([])
   })
 })
 
