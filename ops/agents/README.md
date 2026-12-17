@@ -70,7 +70,7 @@ No secret is stored in the repo.
 9. Create one bot per agent with @BotFather (`/newbot`), for example "PMJ Sofia". Keep the tokens private.
 
 **Launcher**
-10. `~/pmj/repo/ops/agents/launch.sh setup`. It asks for your Telegram user ID, installs the Telegram channel plugin, Notion's MCP server and the pmj-events channel, creates the events secret, sets the pre-push hook and credential helper, and creates the worktrees.
+10. `~/pmj/repo/ops/agents/launch.sh setup`. It asks for your Telegram user ID, installs the Telegram channel plugin (on only in agent sessions), Notion's MCP server and the pmj-events channel, creates the events secret, sets the pre-push hook and credential helper, and creates the worktrees.
 11. For each agent, run `launch.sh set-token <name>` and paste its token. Input is hidden. This also writes an allowlist with only your user ID, so no pairing step is needed.
 12. In Telegram, open each bot and press **Start** once. A bot can't send the first message to someone who never started it.
 13. **GitHub (workflow agents and the dispatcher):** with the machine account invited to the repo with Write access, create a classic token with only the `public_repo` scope while signed in as that account, then run `launch.sh set-github-token` and paste it. Input is hidden. It checks the token with GitHub, stores it as `GH_TOKEN`, and makes the machine account the commit author in `~/pmj/repo`. Fine-grained tokens can't act on a repo where the account is only a collaborator.
@@ -102,9 +102,13 @@ Agents run in Claude Code's default permission mode (`--permission-mode default`
 
 The same settings deny every agent its file tools on `~/.config/pmj-agents/`, which holds the bot tokens and other secrets, even if you approve. Claude Code also applies that rule to file commands it recognizes in Bash, such as `cat` and `head`, but not to every way a shell can read a file, so don't approve a command that touches that folder.
 
+**What an agent session loads.** Only what the launcher gives it, through the settings file it writes from `claude/agent-settings.json`:
+- **Telegram plugin.** `launch.sh setup` turns it off in the agents' user settings, and each agent's settings turn it back on. A plain `claude` run as `pmj`, such as the trust step (step 7), doesn't start it. Started there without a bot token, it fails, and Claude Code then skips it in every `pmj` session for 15 minutes, so agents started in that time have no Telegram.
+- **Nothing from the Claude account.** `pmj` is signed in with your Claude account, and by default Claude Code also loads that account's claude.ai connectors, its synced plugins and skills, and the Artifact tool. The agents' settings turn all of these off, so an agent can't act through one of them as you.
+
 Every agent is also denied file edits in `~/pmj/repo`, the clone the launcher runs from. Its launcher, pre-push hook, credential helper and `notion-mcp/run.sh` run as the agents' user, so an edit there would take effect at the next start. Agents work only in their own worktrees under `~/pmj/agents/` and `~/pmj/slots/`. As with the secrets folder, Bash commands aren't fully covered: don't approve a command that changes `~/pmj/repo`.
 
-**Update to the latest `master`:** run `git -C ~/pmj/repo pull --ff-only`, then `launch.sh restart`.
+**Update to the latest `master`:** run `git -C ~/pmj/repo pull --ff-only`, then `launch.sh setup` and `launch.sh restart`.
 
 **Add an agent:** add an entry to `agents.toml` (by PR), create a bot, then run `launch.sh setup`, `launch.sh set-token <name>` and `launch.sh start <name>`.
 

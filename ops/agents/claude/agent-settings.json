@@ -1,4 +1,11 @@
 {
+  "enabledPlugins": {
+    "telegram@claude-plugins-official": true
+  },
+  "disableClaudeAiConnectors": true,
+  "enableArtifact": false,
+  "syncClaudeAiPlugins": false,
+  "syncClaudeAiSkills": false,
   "permissions": {
     "defaultMode": "default",
     "allow": [

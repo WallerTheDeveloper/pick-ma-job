@@ -24,6 +24,18 @@ pytestmark = pytest.mark.skipif(
 FAKE_CLAUDE = """#!/usr/bin/env bash
 if [[ "$1" == plugin && "$2" == list ]]; then cat "$FAKE_STATE/plugins" 2>/dev/null; exit 0; fi
 if [[ "$1" == plugin && "$2" == install ]]; then echo "$3" >>"$FAKE_STATE/plugins"; exit 0; fi
+# Like Claude Code 2.1.268 and later: `plugin disable --scope user --json`, which fails once it's off.
+if [[ "$1" == plugin && "$2" == disable ]]; then
+  [[ "$4 $5 $6" == "--scope user --json" ]] || { echo "unexpected: $*" >&2; exit 2; }
+  [[ -e "$FAKE_STATE/old-claude" ]] && { echo "error: unknown option '--json'" >&2; exit 1; }
+  if grep -qxF "$3" "$FAKE_STATE/user-disabled" 2>/dev/null; then
+    echo '{"command":"disable","outcome":"failed","failureCode":"already_in_goal_state","alreadyInGoalState":true}'
+    exit 1
+  fi
+  echo "$3" >>"$FAKE_STATE/user-disabled"
+  echo '{"command":"disable","outcome":"ok"}'
+  exit 0
+fi
 name="$(basename "$PWD")"
 printf '%s\\n' "$@" >"$FAKE_STATE/args-$name"
 printf '%s\\n' "$TELEGRAM_STATE_DIR" >"$FAKE_STATE/statedir-$name"
@@ -172,8 +184,15 @@ def test_setup_token_start_status_stop(world: dict[str, object]) -> None:
     assert (home / "pmj" / "agents" / "lead" / ".git").exists()
     assert oct((config).stat().st_mode & 0o777) == "0o700"
 
-    # A second setup doesn't reinstall the plugin.
-    assert "already installed" in launch(world, "setup")
+    # The plugin is off in user settings; each agent's --settings turns it on.
+    assert "turned off outside agent sessions" in out
+    assert (state / "user-disabled").read_text().strip() == "telegram@claude-plugins-official"
+
+    # A second setup doesn't reinstall the plugin, and finds it already off.
+    out = launch(world, "setup")
+    assert "already installed" in out
+    assert "turned off outside agent sessions" not in out
+    assert (state / "user-disabled").read_text().strip() == "telegram@claude-plugins-official"
 
     launch(world, "set-token", "lead", stdin="123456:AAH-abc_def\n")
     token_dir = config / "telegram" / "lead"
@@ -195,6 +214,9 @@ def test_setup_token_start_status_stop(world: dict[str, object]) -> None:
     assert args[:2] == ["--name", "pmj-lead"]
     assert args[args.index("--permission-mode") + 1] == "default"
     assert "--channels" in args and "plugin:telegram@claude-plugins-official" in args
+    settings = json.loads(Path(args[args.index("--settings") + 1]).read_text())
+    assert settings["enabledPlugins"] == {"telegram@claude-plugins-official": True}
+    assert settings["disableClaudeAiConnectors"] is True
     assert args[-1].startswith("Start now")
     rules = Path(args[args.index("--append-system-prompt-file") + 1]).read_text()
     assert "You are Lead" in rules and "412587349" in rules
@@ -211,6 +233,18 @@ def test_setup_token_start_status_stop(world: dict[str, object]) -> None:
     assert "lead: stopped" in launch(world, "stop", "lead")
     assert "lead       none" in launch(world, "status")
     assert "stopped all agents" in launch(world, "stop")
+
+
+def test_setup_stops_when_the_plugin_cannot_be_turned_off(world: dict[str, object]) -> None:
+    state: Path = world["state"]  # type: ignore[assignment]
+    (state / "old-claude").write_text("", encoding="utf-8")
+    result = subprocess.run(
+        ["bash", str(world["launch"]), "setup", "--telegram-user-id", "1"],
+        env=world["env"], text=True, capture_output=True,  # type: ignore[arg-type]
+    )
+    assert result.returncode == 1
+    assert "could not turn off telegram@claude-plugins-official" in result.stderr
+    assert "2.1.268" in result.stderr
 
 
 def test_set_token_refuses_garbage(world: dict[str, object]) -> None:
