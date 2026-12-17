@@ -45,6 +45,8 @@ CHANNEL_SDK="$CHANNEL_DIR/node_modules/@modelcontextprotocol/sdk/package.json"
 SECRET_FILE="$CONFIG_DIR/events-secret"
 DEV_CHANNEL="server:pmj-events"
 DEV_PROMPT="I am using this for local development"
+# Claude Code asks this before it adds an --add-dir folder it doesn't trust yet.
+ADD_DIR_PROMPT="Adding a new directory"
 DISPATCHER="dispatcher"
 DISPATCHER_DIR="$SCRIPT_DIR/dispatcher"
 GITHUB_DIR="$SCRIPT_DIR/github"
@@ -191,6 +193,10 @@ confirm_dev_channel() {
   for ((i = 0; i < 120; i++)); do
     screen="$(tmux capture-pane -p -t "$target" 2>/dev/null)" || return 0
     grep -qF "$DEV_PROMPT" <<<"$screen" && break
+    if grep -qF "$ADD_DIR_PROMPT" <<<"$screen"; then
+      say "$name: Claude Code asks whether to trust $SLOTS_DIR/$name. Trust $SLOTS_DIR once (README, setup step 7), then: launch.sh restart $name"
+      return 0
+    fi
     sleep 0.25
   done
   if ((i == 120)); then
@@ -253,8 +259,8 @@ cmd_setup() {
   [[ -d "$REPO/.git" ]] || die "no git clone at $REPO (set PMJ_REPO)"
   python3 "$ROSTER_PY" list "$ROSTER" >/dev/null || die "roster is invalid"
 
-  mkdir -p "$CONFIG_DIR" "$TG_DIR" "$RUN_DIR"
-  chmod 700 "$CONFIG_DIR" "$TG_DIR" "$RUN_DIR"
+  mkdir -p "$CONFIG_DIR" "$TG_DIR" "$RUN_DIR" "$SLOTS_DIR"
+  chmod 700 "$CONFIG_DIR" "$TG_DIR" "$RUN_DIR" "$SLOTS_DIR"
 
   if [[ -z "$user_id" && ! -s "$USER_ID_FILE" ]]; then
     read -rp "Your numeric Telegram user id (ask @userinfobot): " user_id

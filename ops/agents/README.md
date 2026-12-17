@@ -63,6 +63,7 @@ No secret is stored in the repo.
    - Check that all of them work in a login shell: `bash -lc 'git --version; tmux -V; bun -v; uv --version; claude --version; gh --version'`.
 6. Clone the repo over HTTPS: `git clone https://github.com/WallerTheDeveloper/pick-ma-job.git ~/pmj/repo`. It is public, so cloning needs no credentials. Workflow agents push with the machine account's token (step 13 below).
 7. Run `cd ~/pmj/repo && claude` once. Sign in with the Claude Pro account, accept the folder trust prompt, then exit. Claude Code keys a worktree's trust on the main checkout, so this one prompt covers every agent's worktree.
+   After `launch.sh setup` (step 10) has created `~/pmj/slots`, do the same there once: `cd ~/pmj/slots && claude`, choose **Yes, I trust this folder**, then `/exit`. Workflow agents add their ticket folder `~/pmj/slots/<name>` with `--add-dir`. Without this trust, Claude Code asks "Adding a new directory" at every start of Sofia and the Amelias, before the development channels prompt, with **No, exit** preselected. Trust given by starting Claude Code in a folder lasts and covers everything below it. The launcher reports that prompt and doesn't answer it.
 
 **Telegram**
 8. Get your numeric user ID from @userinfobot.

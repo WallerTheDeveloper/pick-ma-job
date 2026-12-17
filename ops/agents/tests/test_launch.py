@@ -28,6 +28,15 @@ name="$(basename "$PWD")"
 printf '%s\\n' "$@" >"$FAKE_STATE/args-$name"
 printf '%s\\n' "$TELEGRAM_STATE_DIR" >"$FAKE_STATE/statedir-$name"
 env >"$FAKE_STATE/env-$name"
+# Like Claude Code: a trust question for an --add-dir folder that isn't trusted yet.
+if [[ -e "$FAKE_STATE/untrusted-slots" && " $* " == *" --add-dir "* ]]; then
+  echo "Adding a new directory:"
+  echo "  $(printf '%s\\n' "$@" | grep -A1 -x -- --add-dir | tail -n 1)"
+  echo " ❯ No, exit"
+  echo "   Yes, add it"
+  IFS= read -rsn1 key
+  exit 1
+fi
 # Like Claude Code: a warning before a development channel loads, with Exit preselected here.
 if [[ " $* " == *" --dangerously-load-development-channels "* ]]; then
   options=("I am using this for local development" "Exit")
@@ -590,3 +599,22 @@ def test_gh_wrapper_passes_the_token_to_the_real_gh_only(tmp_path: Path) -> None
 
     (tmp_path / ".env").write_text(f"GH_TOKEN={TOKEN}\n", encoding="utf-8")
     assert run(["bash", str(wrapper), "pr", "view", "3"], env) == f"token={TOKEN} args=pr view 3\n"
+
+
+def test_an_untrusted_slot_folder_is_reported_not_answered(world: dict[str, object]) -> None:
+    home: Path = world["home"]  # type: ignore[assignment]
+    state: Path = world["state"]  # type: ignore[assignment]
+    repo: Path = world["repo"]  # type: ignore[assignment]
+    launch(world, "setup", "--telegram-user-id", "1")
+    slots = home / "pmj" / "slots"
+    assert slots.is_dir() and oct(slots.stat().st_mode & 0o777) == "0o700"
+    launch(world, "set-token", "sofia", stdin="111:aaa\n")
+    sdk = repo / CHANNEL_SDK
+    sdk.parent.mkdir(parents=True)
+    sdk.write_text("{}", encoding="utf-8")
+    (state / "untrusted-slots").write_text("", encoding="utf-8")
+
+    out = launch(world, "start", "sofia")
+    assert f"sofia: Claude Code asks whether to trust {slots}/sofia" in out
+    assert "launch.sh restart sofia" in out
+    assert not (state / "devchoice-sofia").exists()
