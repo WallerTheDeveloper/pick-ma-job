@@ -28,7 +28,7 @@ import type { TelegramPort } from './telegram.ts'
 const MAX_EVENT_TEXT = 15_000
 const MAX_ITEM_TEXT = 2_000
 /** A session must have been idle this long before /clear is typed into it. */
-const CLEAR_QUIET_MS = 5_000
+const CLEAR_QUIET_MS = 1_000
 /** An event that started no turn in this long doesn't hold up a clear any more. */
 const CLEAR_NO_TURN_MS = 10 * 60_000
 /** How long the session has to confirm a typed /clear. */
@@ -462,9 +462,23 @@ export class Dispatcher {
   clearRequest(agent: string): Promise<'accepted' | 'unavailable'> {
     return this.serialize(async () => {
       if (!this.managed(agent)) return 'unavailable'
-      this.requestClear(agent, 'its human sent /clear')
+      this.requestClear(agent, 'its human sent /clear', true)
       this.o.save(this.state)
       return 'accepted'
+    })
+  }
+
+  /** True while a clear waits: main.ts then runs clearTick every second, so it lands within seconds. */
+  hasPendingClears(): boolean {
+    return this.o.control !== undefined && Object.keys(this.state.clears).length > 0
+  }
+
+  /** Only the clears: types /clear into sessions whose turn has ended, and confirms the ones typed. */
+  clearTick(): Promise<void> {
+    return this.serialize(async () => {
+      if (!this.hasPendingClears() || !(await this.refreshRunning())) return
+      if (await this.processClears()) await this.flush()
+      this.o.save(this.state)
     })
   }
 
@@ -536,13 +550,14 @@ export class Dispatcher {
   }
 
   /** Events queued from now on wait until the clear is done. */
-  private requestClear(agent: string, reason: string): void {
+  private requestClear(agent: string, reason: string, tell = false): void {
     const existing = this.state.clears[agent]
     if (existing && existing.typedAt === null) {
       existing.holdFrom = this.state.nextId
+      if (tell) existing.tell = true
       return
     }
-    this.state.clears[agent] = { reason, requestedAt: this.now(), holdFrom: this.state.nextId, typedAt: null }
+    this.state.clears[agent] = { reason, requestedAt: this.now(), holdFrom: this.state.nextId, typedAt: null, tell }
     this.o.log(`${agent}: context to be cleared (${reason})`)
   }
 
@@ -561,6 +576,7 @@ export class Dispatcher {
       if (this.starting.has(agent)) continue
       if (!this.running.has(agent)) {
         done(agent, `${agent} isn't running, so its next session starts with a fresh context anyway`)
+        if (request.tell) await this.tellCleared(agent)
         continue
       }
       const activity = control.activity(agent)
@@ -568,11 +584,19 @@ export class Dispatcher {
         const typedAt = Date.parse(request.typedAt)
         if (activity?.state === 'cleared' && activity.at >= typedAt) {
           done(agent, `${agent}: context cleared (${request.reason})`)
+          if (request.tell) await this.tellCleared(agent)
         } else if (now - typedAt > CLEAR_CONFIRM_MS) {
           done(agent, `${agent}: /clear not confirmed`)
           this.alert(
             `/clear was typed into ${agent}'s session (${request.reason}), but the session didn't confirm it within a minute. Check its window: launch.sh attach.`,
           )
+          if (request.tell) {
+            try {
+              await this.o.telegram?.tell(agent, `The clear didn't take effect. Check ${this.display(agent)}'s window on the PC: launch.sh attach.`)
+            } catch (err) {
+              this.o.log(`telling the human through ${agent}'s bot failed: ${message(err)}`)
+            }
+          }
         }
         continue
       }
@@ -581,6 +605,7 @@ export class Dispatcher {
       const since = Math.max(Date.parse(request.requestedAt), Date.parse(state.lastDelivered[agent] ?? '') || 0)
       if (activity?.state === 'cleared' && activity.at > since) {
         done(agent, `${agent}: context already cleared (${request.reason})`)
+        if (request.tell) await this.tellCleared(agent)
         continue
       }
       const turnEnded = activity !== null && activity.state !== 'busy' && activity.at > since
@@ -595,6 +620,15 @@ export class Dispatcher {
       }
     }
     return finished
+  }
+
+  /** Tells the human, through the agent's own bot, that the /clear they sent is done. */
+  private async tellCleared(agent: string): Promise<void> {
+    try {
+      await this.o.telegram?.tell(agent, `Context cleared. ${this.display(agent)} starts fresh from your next message.`)
+    } catch (err) {
+      this.o.log(`telling the human through ${agent}'s bot failed: ${message(err)}`)
+    }
   }
 
   /** Stops agents idle for idleStopMs. Never a ticket's owner, or an agent with work waiting. */

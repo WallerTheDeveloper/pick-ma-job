@@ -14,6 +14,8 @@ import { Notion } from './notion.ts'
 import { loadState, saveState } from './state.ts'
 import { botTokenReader, Telegram } from './telegram.ts'
 
+const CLEAR_TICK_MS = 1_000
+
 function log(line: string): void {
   process.stderr.write(`${new Date().toISOString()} ${line}\n`)
 }
@@ -116,6 +118,7 @@ async function main(argv: string[]): Promise<void> {
 
   let timer: ReturnType<typeof setTimeout> | undefined
   let maintainTimer: ReturnType<typeof setTimeout> | undefined
+  let clearTimer: ReturnType<typeof setTimeout> | undefined
   let stopping = false
   const loop = async (): Promise<void> => {
     try {
@@ -133,10 +136,22 @@ async function main(argv: string[]): Promise<void> {
     }
     if (!stopping) maintainTimer = setTimeout(maintain, config.maintainMs)
   }
+  // While a clear waits, look every second, so it lands right after the agent's turn ends.
+  const clears = async (): Promise<void> => {
+    if (dispatcher.hasPendingClears()) {
+      try {
+        await dispatcher.clearTick()
+      } catch (err) {
+        log(`clearing a session failed: ${(err as Error).message}`)
+      }
+    }
+    if (!stopping) clearTimer = setTimeout(clears, CLEAR_TICK_MS)
+  }
   const stop = async (): Promise<void> => {
     stopping = true
     if (timer) clearTimeout(timer)
     if (maintainTimer) clearTimeout(maintainTimer)
+    if (clearTimer) clearTimeout(clearTimer)
     server.stop()
     await dispatcher.serialize(async () => undefined)
     log('pmj-dispatcher stopped')
@@ -145,7 +160,10 @@ async function main(argv: string[]): Promise<void> {
   process.on('SIGTERM', stop)
   process.on('SIGINT', stop)
   await loop()
-  if (control) await maintain()
+  if (control) {
+    void clears()
+    await maintain()
+  }
 }
 
 await main(process.argv.slice(2))
