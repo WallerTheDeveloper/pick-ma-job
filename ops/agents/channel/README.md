@@ -85,13 +85,13 @@ Run this as `pmj` in WSL, in the agent team's repo clone.
    claude --dangerously-load-development-channels server:pmj-events
    ```
    Answer the three prompts: trust the folder, **Use this MCP server**, and **I am using this for local development**.
-4. From a second terminal, send an event with the secret:
+4. From a second terminal, send an event with the secret. `printf` is a shell builtin and curl reads the header from stdin (`-H @-`), so the secret never appears in a command line that `ps` can show:
    ```bash
-   curl -sS -H "X-PMJ-Secret: $(cat ~/.config/pmj-agents/events-secret)" \
-     -d '{"type":"test","ticket":"T-1","text":"Hello from the dispatcher"}' \
-     http://127.0.0.1:8801/event
+   printf 'X-PMJ-Secret: %s\n' "$(<~/.config/pmj-agents/events-secret)" \
+     | curl -sS -H @- -d '{"type":"test","ticket":"T-1","text":"Hello from the dispatcher"}' \
+       http://127.0.0.1:8801/event
    ```
-   It prints `ok`, and the session shows `← pmj-events: Hello from the dispatcher`.
+   It prints `ok`, and the session shows `← pmj-events: Hello from the dispatcher`. Don't put the secret in a curl argument such as `-H "X-PMJ-Secret: $(cat …)"`: while curl runs, any user on the machine can read its arguments with `ps`.
 5. Send one without the secret. It prints `forbidden` (HTTP 403), and nothing reaches the session:
    ```bash
    curl -sS -w ' %{http_code}\n' -d '{"type":"test","text":"no secret"}' http://127.0.0.1:8801/event
