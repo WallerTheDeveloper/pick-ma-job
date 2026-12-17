@@ -2,7 +2,7 @@
 
 Ten BMAD agents run on a Windows PC, inside WSL2. Each agent is its own Claude Code session in a tmux window, works in its own git worktree, and talks to its human through its own Telegram bot in a private chat. The human gives the work and approves anything outside the agents' allow list.
 
-Step 1, in place: the agents chat, read and research. Step 2 adds the ticket workflow, see "Workflow agents" below, and `dispatcher/`, which polls Notion and GitHub and starts the work. The launcher doesn't run the dispatcher yet. The design is in the project's `knowledge/claude/tasks/agent-team/PLAN.md`.
+Step 1, in place: the agents chat, read and research. Step 2 adds the ticket workflow, see "Workflow agents" below, and `dispatcher/`, which polls Notion and GitHub and starts the work. The launcher runs the dispatcher and gives every agent the pmj-events channel. The design is in the project's `knowledge/claude/tasks/agent-team/PLAN.md`.
 
 | Agent | BMAD skill | Ask it for |
 |---|---|---|
@@ -18,7 +18,7 @@ Step 1, in place: the agents chat, read and research. Step 2 adds the ticket wor
 
 The roster is `agents.toml`. Every agent follows `prompts/team-rules.md`, with `prompts/rules-workflow.md` or `prompts/rules-readonly.md` for its role. Its permission rules are `claude/agent-settings.json` plus `claude/role-workflow.json` or `claude/role-readonly.json`, merged into one file at each start.
 
-`channel/` holds the pmj-events channel for step 2, which brings ticket events into a session and lets agents message each other. The launcher doesn't load it yet. See `channel/README.md`.
+`channel/` holds the pmj-events channel, which brings the dispatcher's events into each session and lets agents message each other with `message_agent`. See `channel/README.md`. `github/` holds the `gh` wrapper and git credential helper that give workflow agents the machine account's token.
 
 ## Where things live (in WSL, user `pmj`)
 
@@ -29,9 +29,11 @@ The roster is `agents.toml`. Every agent follows `prompts/team-rules.md`, with `
 | `~/pmj/slots/<name>` | Workflow agents only: the dispatcher's ticket worktrees for that agent, one per ticket. |
 | `~/.config/pmj-agents/telegram-user-id` | The human's numeric Telegram user ID: the only account the bots accept. |
 | `~/.config/pmj-agents/telegram/<name>/` | The agent's bot token (`.env`), allowlist (`access.json`) and `bot.pid`. Mode 700, and 600 for files. |
-| `~/.config/pmj-agents/run/` | Each agent's rendered rules, merged settings, start script and, for agents with Notion tools, MCP config. |
-| `~/.config/pmj-agents/.env` | Shared secrets: `NOTION_TOKEN`, and `GH_TOKEN` for the dispatcher. Mode 600. |
+| `~/.config/pmj-agents/run/` | Each agent's rendered rules, merged settings, start script and MCP config (Notion tools, pmj-events), and the dispatcher's start script. |
+| `~/.config/pmj-agents/.env` | Shared secrets: `NOTION_TOKEN`, and `GH_TOKEN` (the machine account's token) for the dispatcher, the workflow agents' `gh` and git pushes. Mode 600. |
+| `~/.config/pmj-agents/events-secret` | The secret the dispatcher and the agents' channels share. `launch.sh setup` creates it. Mode 600. |
 | `~/.local/state/pmj-agents/state.json` | The dispatcher's state: queue, slot assignments, undelivered events. Mode 600. |
+| `~/.local/state/pmj-agents/dispatcher.log` | The dispatcher's log. |
 
 No secret is stored in the repo.
 
@@ -50,7 +52,7 @@ No secret is stored in the repo.
    - uv: `curl -LsSf https://astral.sh/uv/install.sh | sh`
    - Claude Code: `curl -fsSL https://claude.ai/install.sh | bash`
    - Check that all of them work in a login shell: `bash -lc 'git --version; tmux -V; bun -v; uv --version; claude --version'`.
-6. Clone the repo: `git clone https://github.com/WallerTheDeveloper/pick-ma-job.git ~/pmj/repo`. It is public, so no GitHub credentials are needed. Keep it that way: agents get no GitHub token in step 1.
+6. Clone the repo over HTTPS: `git clone https://github.com/WallerTheDeveloper/pick-ma-job.git ~/pmj/repo`. It is public, so cloning needs no credentials. Workflow agents push with the machine account's token (step 13 below).
 7. Run `cd ~/pmj/repo && claude` once. Sign in with the Claude Pro account, accept the folder trust prompt, then exit. Claude Code keys a worktree's trust on the main checkout, so this one prompt covers every agent's worktree.
 
 **Telegram**
@@ -58,13 +60,15 @@ No secret is stored in the repo.
 9. Create one bot per agent with @BotFather (`/newbot`), for example "PMJ Sofia". Keep the tokens private.
 
 **Launcher**
-10. `~/pmj/repo/ops/agents/launch.sh setup`. It asks for your Telegram user ID, installs the Telegram channel plugin and creates the worktrees.
+10. `~/pmj/repo/ops/agents/launch.sh setup`. It asks for your Telegram user ID, installs the Telegram channel plugin, Notion's MCP server and the pmj-events channel, creates the events secret, sets the pre-push hook and credential helper, and creates the worktrees.
 11. For each agent, run `launch.sh set-token <name>` and paste its token. Input is hidden. This also writes an allowlist with only your user ID, so no pairing step is needed.
 12. In Telegram, open each bot and press **Start** once. A bot can't send the first message to someone who never started it.
-13. `launch.sh start`. Each agent sends you `<Name> online.` in its own chat. `launch.sh status` shows each window and whether its bot is connected.
+13. **GitHub (workflow agents and the dispatcher):** with the machine account invited to the repo with Write access, create a classic token with only the `public_repo` scope while signed in as that account, then run `launch.sh set-github-token` and paste it. Input is hidden. It checks the token with GitHub, stores it as `GH_TOKEN`, and makes the machine account the commit author in `~/pmj/repo`. Fine-grained tokens can't act on a repo where the account is only a collaborator.
+14. **Notion:** see "Notion" below.
+15. `launch.sh start`. It starts the dispatcher, if `NOTION_TOKEN` and `GH_TOKEN` are set, and then every agent. Each agent sends you `<Name> online.` in its own chat. `launch.sh status` shows each window and whether its bot and channel are up.
 
 **Autostart after reboot**
-14. In Windows, create a logon task:
+16. In Windows, create a logon task:
     ```
     schtasks /create /tn "PMJ agents" /sc onlogon /rl limited /tr "wsl.exe -d <distro> -u pmj -- bash -lc '~/pmj/repo/ops/agents/launch.sh start --hold'"
     ```
@@ -74,15 +78,21 @@ No secret is stored in the repo.
 
 | Command | Does |
 |---|---|
-| `launch.sh status` | One line per agent: tmux window, bot, token, Notion tools |
+| `launch.sh status` | One line per agent: tmux window, bot, token, Notion tools, pmj-events channel. Then the dispatcher: window and `/health`. |
 | `launch.sh attach` | Opens the tmux session (detach with `Ctrl-b d`) |
-| `launch.sh restart <name>` | Restarts one agent |
-| `launch.sh stop` | Stops every agent |
-| `launch.sh start` | Starts every agent that isn't running |
+| `launch.sh restart <name>` | Restarts one agent; `restart dispatcher` restarts the dispatcher |
+| `launch.sh stop` | Stops the dispatcher and every agent |
+| `launch.sh start` | Starts the dispatcher and every agent that isn't running |
+
+**Development channels prompt.** pmj-events isn't on Claude Code's channel allowlist during the research preview, so each agent loads it with `--dangerously-load-development-channels server:pmj-events`, and Claude Code asks for confirmation at every start. The launcher answers it, but only after it reads the warning on the agent's screen and finds no channel named except `server:pmj-events`. Otherwise it prints `answer it yourself` and leaves the prompt for you: run `launch.sh attach`, open the agent's window and choose **I am using this for local development**.
+
+**Dispatcher.** It runs in the tmux window `dispatcher` and restarts 15 seconds after any exit. Check its settings and tokens with `cd ~/pmj/repo/ops/agents/dispatcher && bun src/main.ts --check`.
 
 Agents run in Claude Code's default permission mode (`--permission-mode default`), so any action outside the allow list in `claude/agent-settings.json` asks you first. The prompt is also sent to that agent's Telegram chat, so you can approve or deny it from your phone.
 
 The same settings deny every agent its file tools on `~/.config/pmj-agents/`, which holds the bot tokens and other secrets, even if you approve. Claude Code also applies that rule to file commands it recognizes in Bash, such as `cat` and `head`, but not to every way a shell can read a file, so don't approve a command that touches that folder.
+
+Every agent is also denied file edits in `~/pmj/repo`, the clone the launcher runs from. Its launcher, pre-push hook, credential helper and `notion-mcp/run.sh` run as the agents' user, so an edit there would take effect at the next start. Agents work only in their own worktrees under `~/pmj/agents/` and `~/pmj/slots/`. As with the secrets folder, Bash commands aren't fully covered: don't approve a command that changes `~/pmj/repo`.
 
 **Update to the latest `master`:** run `git -C ~/pmj/repo pull --ff-only`, then `launch.sh restart`.
 

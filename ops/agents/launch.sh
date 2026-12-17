@@ -2,17 +2,20 @@
 # Pick Ma Job agent team launcher. Runs in WSL as the agent user (see README.md).
 #
 #   launch.sh setup [--telegram-user-id ID]   check tools, store the human's Telegram id,
-#                                             install the Telegram plugin and Notion's MCP
-#                                             server, create worktrees
+#                                             install the Telegram plugin, Notion's MCP server
+#                                             and the pmj-events channel, create worktrees
 #   launch.sh set-token <name>                store an agent's bot token (input hidden)
-#   launch.sh start [--hold] [name...]        start agents (all by default) in tmux
-#   launch.sh stop [name...]                  stop agents (all by default)
+#   launch.sh set-github-token                store the machine account's GitHub token (hidden)
+#   launch.sh start [--hold] [name...]        start the dispatcher and agents (all by default)
+#   launch.sh stop [name...]                  stop them (all by default)
 #   launch.sh restart [--hold] [name...]      stop, then start
-#   launch.sh status                          one line per agent
+#   launch.sh status                          one line per agent, and the dispatcher
 #   launch.sh attach                          open the tmux session
 #
+# "dispatcher" can be named like an agent, for example: launch.sh restart dispatcher.
 # Paths can be changed with PMJ_REPO, PMJ_AGENTS_DIR, PMJ_SLOTS_DIR, PMJ_CONFIG_DIR,
-# PMJ_ROSTER, PMJ_TMUX_SESSION and PMJ_AGENTS_REF (the commit agents' worktrees check out).
+# PMJ_STATE_DIR, PMJ_ROSTER, PMJ_TMUX_SESSION and PMJ_AGENTS_REF (the commit agents'
+# worktrees check out).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -20,6 +23,7 @@ REPO="${PMJ_REPO:-$HOME/pmj/repo}"
 AGENTS_DIR="${PMJ_AGENTS_DIR:-$HOME/pmj/agents}"
 SLOTS_DIR="${PMJ_SLOTS_DIR:-$HOME/pmj/slots}"
 CONFIG_DIR="${PMJ_CONFIG_DIR:-$HOME/.config/pmj-agents}"
+STATE_DIR="${PMJ_STATE_DIR:-$HOME/.local/state/pmj-agents}"
 ROSTER="${PMJ_ROSTER:-$SCRIPT_DIR/agents.toml}"
 SESSION="${PMJ_TMUX_SESSION:-pmj-agents}"
 REF="${PMJ_AGENTS_REF:-origin/master}"
@@ -36,6 +40,14 @@ HOOKS_DIR="$SCRIPT_DIR/hooks"
 ENV_FILE="$CONFIG_DIR/.env"
 NOTION_DIR="$SCRIPT_DIR/notion-mcp"
 NOTION_SERVER="$NOTION_DIR/node_modules/@notionhq/notion-mcp-server/bin/cli.mjs"
+CHANNEL_DIR="$SCRIPT_DIR/channel"
+CHANNEL_SDK="$CHANNEL_DIR/node_modules/@modelcontextprotocol/sdk/package.json"
+SECRET_FILE="$CONFIG_DIR/events-secret"
+DEV_CHANNEL="server:pmj-events"
+DEV_PROMPT="I am using this for local development"
+DISPATCHER="dispatcher"
+DISPATCHER_DIR="$SCRIPT_DIR/dispatcher"
+GITHUB_DIR="$SCRIPT_DIR/github"
 START_PROMPT='Start now: follow the steps under "On every start" in your team rules.'
 
 die() { printf 'launch.sh: %s\n' "$*" >&2; exit 1; }
@@ -48,7 +60,7 @@ need() {
   done
 }
 
-# Roster lines: name<TAB>display<TAB>skill<TAB>role<TAB>notion<TAB>github (yes|no)
+# Roster lines: name<TAB>display<TAB>skill<TAB>role<TAB>notion<TAB>github (yes|no)<TAB>port (or -)
 roster_lines() { python3 "$ROSTER_PY" list "$ROSTER"; }
 
 roster_line() {
@@ -74,7 +86,9 @@ resolve_targets() {
     return
   fi
   for name in "$@"; do
-    roster_line "$name" >/dev/null || die "no agent named '$name' in $ROSTER"
+    if [[ "$name" != "$DISPATCHER" ]]; then
+      roster_line "$name" >/dev/null || die "no agent named '$name' in $ROSTER"
+    fi
     TARGETS+=("$name")
   done
 }
@@ -114,13 +128,25 @@ bot_state() {
   fi
 }
 
-has_notion_token() { grep -q '^NOTION_TOKEN=.' "$ENV_FILE" 2>/dev/null; }
+has_secret() { grep -q "^$1=." "$ENV_FILE" 2>/dev/null; }
+has_notion_token() { has_secret NOTION_TOKEN; }
+
+# The pmj-events channel can start: its dependencies are installed and the secret exists.
+channel_ready() { [[ -f "$CHANNEL_SDK" && -s "$SECRET_FILE" ]]; }
+
+dispatcher_port() { python3 "$ROSTER_PY" dispatcher "$ROSTER"; }
+
+# true when something answers GET /health on 127.0.0.1:<port>
+http_up() {
+  command -v curl >/dev/null 2>&1 \
+    && curl -fsS --max-time 1 -o /dev/null "http://127.0.0.1:$1/health" 2>/dev/null
+}
 
 # on | off (the agent has notion = true, but no token or no server yet) | - (not in its roster entry)
 notion_state() {
   local line notion
   line="$(roster_line "$1")"
-  IFS=$'\t' read -r _ _ _ _ notion _ <<<"$line"
+  IFS=$'\t' read -r _ _ _ _ notion _ _ <<<"$line"
   if [[ "$notion" != "yes" ]]; then
     printf -- '-'
   elif has_notion_token && [[ -f "$NOTION_SERVER" ]]; then
@@ -130,13 +156,67 @@ notion_state() {
   fi
 }
 
-# MCP config that starts Notion's MCP server through notion-mcp/run.sh, which reads the token.
-write_notion_mcp_config() {
+# MCP config for an agent: Notion's MCP server (through notion-mcp/run.sh, which reads the
+# token) and the pmj-events channel, each when wanted. No secret goes into the file.
+# Arguments: file, notion (yes|no), channel (yes|no), agent name, agent port, dispatcher port.
+write_mcp_config() {
   (umask 077 && python3 -c '
 import json, sys
-server = {"command": "bash", "args": [sys.argv[1]], "env": {"PMJ_CONFIG_DIR": sys.argv[2]}}
-json.dump({"mcpServers": {"notion": server}}, sys.stdout, indent=2)
-' "$NOTION_DIR/run.sh" "$CONFIG_DIR" >"$1")
+out, notion, channel, name, port, dispatcher_port, run_sh, config, bun, server, secret = sys.argv[1:]
+servers = {}
+if notion == "yes":
+    servers["notion"] = {"command": "bash", "args": [run_sh], "env": {"PMJ_CONFIG_DIR": config}}
+if channel == "yes":
+    servers["pmj-events"] = {
+        "command": bun,
+        "args": [server],
+        "env": {
+            "PMJ_AGENT_NAME": name,
+            "PMJ_EVENTS_PORT": port,
+            "PMJ_EVENTS_SECRET_FILE": secret,
+            "PMJ_DISPATCHER_URL": f"http://127.0.0.1:{dispatcher_port}/agent-message",
+        },
+    }
+with open(out, "w", encoding="utf-8") as f:
+    json.dump({"mcpServers": servers}, f, indent=2)
+' "$@" "$NOTION_DIR/run.sh" "$CONFIG_DIR" "$(command -v bun)" "$CHANNEL_DIR/src/server.ts" "$SECRET_FILE")
+}
+
+# Claude Code asks once per start before it loads a development channel. Answer that warning
+# only when the screen shows it naming no channel but pmj-events; otherwise leave it to the
+# human (launch.sh attach). Runs in the background, one per agent.
+confirm_dev_channel() {
+  local name="$1" target screen i
+  target="$(window_target "$name")"
+  for ((i = 0; i < 120; i++)); do
+    screen="$(tmux capture-pane -p -t "$target" 2>/dev/null)" || return 0
+    grep -qF "$DEV_PROMPT" <<<"$screen" && break
+    sleep 0.25
+  done
+  if ((i == 120)); then
+    say "$name: no development channels prompt seen in 30 s; check its window if events don't arrive"
+    return 0
+  fi
+  if ! grep -qF 'pmj-events' <<<"$screen" \
+      || grep -oE '(server|plugin):[A-Za-z0-9@._-]+' <<<"$screen" | grep -vxF "$DEV_CHANNEL" >/dev/null; then
+    say "$name: the development channels prompt names other channels; answer it yourself (launch.sh attach)"
+    return 0
+  fi
+  for ((i = 0; i < 6; i++)); do
+    if grep -qF "❯" <<<"$(grep -F "$DEV_PROMPT" <<<"$screen")"; then
+      tmux send-keys -t "$target" Enter
+      sleep 1
+      if ! tmux capture-pane -p -t "$target" 2>/dev/null | grep -qF "$DEV_PROMPT"; then
+        say "$name: confirmed the development channels prompt for pmj-events"
+        return 0
+      fi
+      break
+    fi
+    tmux send-keys -t "$target" Down
+    sleep 0.3
+    screen="$(tmux capture-pane -p -t "$target" 2>/dev/null)" || return 0
+  done
+  say "$name: could not answer the development channels prompt; answer it yourself (launch.sh attach)"
 }
 
 ensure_worktree() {
@@ -188,6 +268,16 @@ cmd_setup() {
   (cd "$NOTION_DIR" && bun install --frozen-lockfile --silent) \
     || die "could not install Notion's MCP server in $NOTION_DIR"
   say "Notion MCP server installed."
+  (cd "$CHANNEL_DIR" && bun install --frozen-lockfile --production --silent) \
+    || die "could not install the pmj-events channel in $CHANNEL_DIR"
+  say "pmj-events channel installed."
+
+  # The secret the dispatcher and the agents' channels share. Never shown, never in the repo.
+  if [[ ! -s "$SECRET_FILE" ]]; then
+    (umask 077 && python3 -c 'import secrets; print(secrets.token_hex(32))' >"$SECRET_FILE")
+    say "Created the events secret $SECRET_FILE."
+  fi
+  chmod 600 "$SECRET_FILE"
 
   if claude plugin list 2>/dev/null | grep -q "$PLUGIN"; then
     say "Telegram plugin already installed."
@@ -195,8 +285,11 @@ cmd_setup() {
     claude plugin install "$PLUGIN"
   fi
 
-  # Every agent worktree shares this clone's config, so the hook runs in all of them.
+  # Every agent worktree shares this clone's config, so the hook and the credential helper
+  # apply in all of them. The empty helper first clears helpers from other git config files.
   git -C "$REPO" config core.hooksPath "$HOOKS_DIR"
+  git -C "$REPO" config --replace-all credential.https://github.com.helper ""
+  git -C "$REPO" config --add credential.https://github.com.helper "!bash '$GITHUB_DIR/git-credential.sh'"
 
   git -C "$REPO" fetch --prune --quiet origin
   local name
@@ -205,7 +298,51 @@ cmd_setup() {
     ensure_worktree "$name"
   done
 
+  has_secret GH_TOKEN || say "No GH_TOKEN yet: run launch.sh set-github-token before workflow agents push."
   say "Setup done. Next: launch.sh set-token <name> for each agent, then launch.sh start."
+}
+
+# Stores the machine account's classic token (public_repo) as GH_TOKEN in the secrets file,
+# for the dispatcher, the agents' gh (github/bin/gh) and git (github/git-credential.sh), and
+# makes it the commit author of the agents' clone.
+cmd_set_github_token() {
+  (($# == 0)) || die "usage: launch.sh set-github-token"
+  need gh git python3
+  local token who login id scopes url
+  read -rsp "GitHub token of the agents' machine account (classic, public_repo; input hidden): " token
+  printf '\n'
+  [[ "$token" =~ ^ghp_[A-Za-z0-9]{36,251}$ ]] || die "that does not look like a classic GitHub token (ghp_...)"
+
+  who="$(GH_TOKEN="$token" gh api user --jq '"\(.login) \(.id)"' 2>/dev/null)" \
+    || die "GitHub refused the token"
+  read -r login id <<<"$who"
+  [[ "$login" =~ ^[A-Za-z0-9-]+$ && "$id" =~ ^[0-9]+$ ]] || die "unexpected answer from GitHub: $who"
+  scopes="$(GH_TOKEN="$token" gh api -i user 2>/dev/null | tr -d '\r' | sed -n 's/^[Xx]-[Oo][Aa]uth-[Ss]copes: //p')"
+  grep -Eq '(^|[ ,])(public_repo|repo)($|[ ,])' <<<"$scopes" \
+    || die "the token needs the public_repo scope; it has: ${scopes:-none}"
+
+  mkdir -p "$CONFIG_DIR"
+  chmod 700 "$CONFIG_DIR"
+  printf '%s\n' "$token" | (umask 077 && python3 -c '
+import os, sys
+path, token = sys.argv[1], sys.stdin.readline().strip()
+lines = []
+if os.path.exists(path):
+    with open(path, encoding="utf-8") as f:
+        lines = [line for line in f.read().splitlines() if not line.startswith("GH_TOKEN=")]
+with open(path + ".tmp", "w", encoding="utf-8") as f:
+    f.write("\n".join(lines + ["GH_TOKEN=" + token]) + "\n")
+os.chmod(path + ".tmp", 0o600)
+os.replace(path + ".tmp", path)
+' "$ENV_FILE")
+
+  git -C "$REPO" config user.name "$login"
+  git -C "$REPO" config user.email "$id+$login@users.noreply.github.com"
+  url="$(git -C "$REPO" remote get-url origin)"
+  [[ "$url" == https://github.com/* ]] \
+    || say "Warning: origin is $url. Agents push over HTTPS with this token: set an https://github.com/ remote."
+  say "Stored GH_TOKEN for $login in $ENV_FILE (mode 600). Agents commit and push as $login."
+  say "Restart the dispatcher and the workflow agents to use it: launch.sh restart dispatcher sofia amelia-1 amelia-2"
 }
 
 cmd_set_token() {
@@ -228,11 +365,12 @@ cmd_set_token() {
   say "$name: token stored in $dir (mode 600). Open the bot in Telegram and press Start once."
 }
 
+# shellcheck disable=SC2016 # it writes "$VAR" into the start script as it is
 start_one() {
-  local name="$1" skill github line wt dir rules settings slot script state mcp
+  local name="$1" skill github port line wt dir rules settings slot script state notion channel=no
   local -a extra_args=() claude_cmd=()
   line="$(roster_line "$name")"
-  IFS=$'\t' read -r name _ skill _ _ github <<<"$line"
+  IFS=$'\t' read -r name _ skill _ _ github port <<<"$line"
 
   state="$(window_state "$name")"
   if [[ "$state" == "running" ]]; then
@@ -260,7 +398,7 @@ start_one() {
     --chat-id "$(telegram_user_id)" --project-root "$wt" --slot-dir "$slot" >"$rules"
   settings="$RUN_DIR/$name.settings.json"
   (umask 077 && python3 "$ROSTER_PY" settings "$ROSTER" "$name" --claude-dir "$CLAUDE_DIR" \
-    --project-root "$wt" --slot-dir "$slot" >"$settings")
+    --project-root "$wt" --slot-dir "$slot" --repo-dir "$REPO" >"$settings")
 
   if [[ "$github" == "yes" ]]; then
     # The dispatcher creates this agent's ticket worktrees here.
@@ -269,25 +407,39 @@ start_one() {
     extra_args+=(--add-dir "$slot")
   fi
 
-  case "$(notion_state "$name")" in
-    on)
-      mcp="$RUN_DIR/$name.mcp.json"
-      write_notion_mcp_config "$mcp"
-      extra_args+=(--mcp-config "$mcp")
-      ;;
-    off) say "$name: starting without Notion tools (needs NOTION_TOKEN in $ENV_FILE and launch.sh setup)" ;;
-  esac
+  notion="$(notion_state "$name")"
+  [[ "$notion" == "off" ]] && say "$name: starting without Notion tools (needs NOTION_TOKEN in $ENV_FILE and launch.sh setup)"
+  if [[ "$port" != "-" ]]; then
+    if channel_ready; then
+      channel=yes
+    else
+      say "$name: starting without pmj-events (run launch.sh setup)"
+    fi
+  fi
+  if [[ "$notion" == "on" || "$channel" == "yes" ]]; then
+    local mcp="$RUN_DIR/$name.mcp.json"
+    write_mcp_config "$mcp" "$([[ "$notion" == "on" ]] && echo yes || echo no)" "$channel" \
+      "$name" "$port" "$(dispatcher_port)"
+    extra_args+=(--mcp-config "$mcp")
+  fi
 
   # Default mode: anything outside the allow list asks the human (relayed to Telegram),
-  # whatever default the account or user settings set. --add-dir and --mcp-config take
-  # several values, so a flag must follow them.
-  claude_cmd=(claude --name "pmj-$name" --permission-mode default --channels "$CHANNEL"
-    --settings "$settings" "${extra_args[@]}" --append-system-prompt-file "$rules" "$START_PROMPT")
+  # whatever default the account or user settings set. --channels, the development channels
+  # flag, --add-dir and --mcp-config take several values, so a flag must follow each.
+  claude_cmd=(claude --name "pmj-$name" --permission-mode default --channels "$CHANNEL")
+  [[ "$channel" == "yes" ]] && claude_cmd+=(--dangerously-load-development-channels "$DEV_CHANNEL")
+  claude_cmd+=(--settings "$settings" "${extra_args[@]}" --append-system-prompt-file "$rules" "$START_PROMPT")
   script="$RUN_DIR/$name.sh"
   {
     printf '#!/usr/bin/env bash\n'
     printf 'cd %q || exit 1\n' "$wt"
     printf 'export TELEGRAM_STATE_DIR=%q\n' "$dir"
+    if [[ "$github" == "yes" ]]; then
+      # gh finds the machine account's token through github/bin/gh, never in this environment.
+      printf 'export PMJ_CONFIG_DIR=%q\n' "$CONFIG_DIR"
+      printf 'PMJ_GH="$(command -v gh || true)"\nexport PMJ_GH\n'
+      printf 'export PATH=%q:"$PATH"\n' "$GITHUB_DIR/bin"
+    fi
     printf 'exec'
     printf ' %q' "${claude_cmd[@]}"
     printf '\n'
@@ -297,6 +449,44 @@ start_one() {
   tmux new-window -d -t "$SESSION:" -n "$name" "bash $(printf '%q' "$script")"
   tmux set-option -w -t "$(window_target "$name")" remain-on-exit on
   say "$name: started"
+  if [[ "$channel" == "yes" ]]; then
+    confirm_dev_channel "$name" &
+  fi
+}
+
+# The dispatcher runs in its own window and restarts 15 s after any exit.
+# shellcheck disable=SC2016 # it writes "$VAR" into the start script as it is
+start_dispatcher() {
+  local state script log="$STATE_DIR/dispatcher.log"
+  state="$(window_state "$DISPATCHER")"
+  if [[ "$state" == "running" ]]; then
+    say "$DISPATCHER: already running"
+    return
+  fi
+  [[ "$state" == "dead" ]] && tmux kill-window -t "$(window_target "$DISPATCHER")"
+  if ! has_secret NOTION_TOKEN || ! has_secret GH_TOKEN || [[ ! -s "$SECRET_FILE" ]]; then
+    say "$DISPATCHER: skipped, needs NOTION_TOKEN and GH_TOKEN in $ENV_FILE and launch.sh setup"
+    return
+  fi
+  mkdir -p "$STATE_DIR"
+  chmod 700 "$STATE_DIR"
+  script="$RUN_DIR/$DISPATCHER.sh"
+  {
+    printf '#!/usr/bin/env bash\n'
+    printf 'cd %q || exit 1\n' "$DISPATCHER_DIR"
+    printf 'export PMJ_REPO=%q PMJ_SLOTS_DIR=%q PMJ_CONFIG_DIR=%q PMJ_STATE_DIR=%q PMJ_ROSTER=%q\n' \
+      "$REPO" "$SLOTS_DIR" "$CONFIG_DIR" "$STATE_DIR" "$ROSTER"
+    printf 'log=%q\n' "$log"
+    printf 'while true; do\n'
+    printf '  bun src/main.ts 2> >(tee -a "$log" >&2)\n'
+    printf '  code=$?\n'
+    printf '  printf "%%s pmj-dispatcher exited with %%s; restarting in 15 s\\n" "$(date -Is)" "$code" | tee -a "$log" >&2\n'
+    printf '  sleep 15\n'
+    printf 'done\n'
+  } >"$script"
+  chmod 700 "$script"
+  tmux new-window -d -t "$SESSION:" -n "$DISPATCHER" "bash $(printf '%q' "$script")"
+  say "$DISPATCHER: started (log: $log)"
 }
 
 cmd_start() {
@@ -316,9 +506,16 @@ cmd_start() {
 
   local name
   resolve_targets "${names[@]}"
+  ((${#names[@]})) || start_dispatcher
   for name in "${TARGETS[@]}"; do
-    start_one "$name"
+    if [[ "$name" == "$DISPATCHER" ]]; then
+      start_dispatcher
+    else
+      start_one "$name"
+    fi
   done
+  # Wait for the development channels prompts to be answered.
+  wait
 
   if ((hold)); then
     # Keeps the wsl.exe process that started us alive, so WSL doesn't shut the distro down.
@@ -360,24 +557,35 @@ cmd_restart() {
 
 cmd_status() {
   need tmux python3
-  local name token
+  local name token port events line
   resolve_targets
-  printf '%-10s %-8s %-5s %-6s %s\n' AGENT WINDOW BOT TOKEN NOTION
+  printf '%-10s %-8s %-5s %-6s %-6s %s\n' AGENT WINDOW BOT TOKEN NOTION EVENTS
   for name in "${TARGETS[@]}"; do
     token="no"
     [[ -s "$TG_DIR/$name/.env" ]] && token="yes"
-    printf '%-10s %-8s %-5s %-6s %s\n' "$name" "$(window_state "$name")" "$(bot_state "$name")" "$token" \
-      "$(notion_state "$name")"
+    line="$(roster_line "$name")"
+    IFS=$'\t' read -r _ _ _ _ _ _ port <<<"$line"
+    events="-"
+    if [[ "$port" != "-" ]]; then
+      events="down"
+      http_up "$port" && events="up"
+    fi
+    printf '%-10s %-8s %-5s %-6s %-6s %s\n' "$name" "$(window_state "$name")" "$(bot_state "$name")" "$token" \
+      "$(notion_state "$name")" "$events"
   done
+  events="down"
+  http_up "$(dispatcher_port)" && events="up"
+  printf '%-10s %-8s %-5s\n' "$DISPATCHER" "$(window_state "$DISPATCHER")" "$events"
 }
 
 main() {
-  (($#)) || { sed -n '2,13p' "$0"; exit 1; }
+  (($#)) || { sed -n '2,18p' "$0"; exit 1; }
   local cmd="$1"
   shift
   case "$cmd" in
     setup) cmd_setup "$@" ;;
     set-token) cmd_set_token "$@" ;;
+    set-github-token) cmd_set_github_token "$@" ;;
     start) cmd_start "$@" ;;
     stop) cmd_stop "$@" ;;
     restart) cmd_restart "$@" ;;

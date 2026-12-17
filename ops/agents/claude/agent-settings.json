@@ -2,6 +2,7 @@
   "permissions": {
     "defaultMode": "default",
     "allow": [
+      "mcp__pmj-events__message_agent",
       "mcp__plugin_telegram_telegram__*",
       "Bash(uv run *_bmad/scripts/*)",
       "Bash(uv run *.claude/skills/*)",

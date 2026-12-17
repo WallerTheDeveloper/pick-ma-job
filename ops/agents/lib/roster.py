@@ -35,6 +35,8 @@ CHAT_ID_PATTERN = re.compile(r"^[0-9]{1,20}$")
 FIELDS = ("name", "display", "skill", "role")
 FLAGS = ("notion", "github")
 OPTIONAL_INTS = ("port",)
+# tmux window names the launcher uses itself.
+RESERVED_NAMES = ("control", "dispatcher")
 PLAN_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 RELEASE_PATTERN = re.compile(r"^release/[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
@@ -94,6 +96,8 @@ def load_roster(path: Path) -> list[Agent]:
             )
         if not NAME_PATTERN.match(values["skill"]):
             raise RosterError(f"agent #{index}: skill '{values['skill']}' is not a valid skill name")
+        if values["name"] in RESERVED_NAMES:
+            raise RosterError(f"agent #{index}: the name '{values['name']}' is reserved for the launcher")
         if values["name"] in seen:
             raise RosterError(f"agent name '{values['name']}' appears twice")
         seen.add(values["name"])
@@ -123,6 +127,23 @@ def load_plans(path: Path) -> dict[str, str]:
         if not isinstance(branch, str) or not RELEASE_PATTERN.match(branch):
             raise RosterError(f"plan '{plan}': branch must be release/<name>, not {branch!r}")
     return dict(plans)
+
+
+def load_dispatcher_port(path: Path) -> int:
+    """[dispatcher] port: the dispatcher's HTTP port on 127.0.0.1. Raises RosterError on any problem."""
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError) as exc:
+        raise RosterError(f"cannot read roster {path}: {exc}") from exc
+    section = data.get("dispatcher")
+    if not isinstance(section, dict):
+        raise RosterError("roster has no [dispatcher] table")
+    port = section.get("port")
+    if isinstance(port, bool) or not isinstance(port, int) or not 1024 <= port <= 65535:
+        raise RosterError("[dispatcher] port must be a number from 1024 to 65535")
+    if port in {agent.port for agent in load_roster(path)}:
+        raise RosterError(f"[dispatcher] port {port} is also an agent's port")
+    return port
 
 
 def find_agent(agents: list[Agent], name: str) -> Agent:
@@ -173,8 +194,14 @@ def render(
     return result
 
 
-def merged_settings(claude_dir: Path, agent: Agent, project_root: str, slot_dir: str) -> dict:
-    """agent-settings.json plus the agent's role file; permission lists are concatenated."""
+def merged_settings(
+    claude_dir: Path, agent: Agent, project_root: str, slot_dir: str, repo_dir: str | None = None
+) -> dict:
+    """agent-settings.json plus the agent's role file; permission lists are concatenated.
+
+    repo_dir is the clone the launcher runs from. Its launcher, hooks and credential helper
+    run with the agents' user, so no agent may edit it with its file tools.
+    """
     base = json.loads((claude_dir / "agent-settings.json").read_text(encoding="utf-8"))
     role = json.loads((claude_dir / f"role-{role_name(agent)}.json").read_text(encoding="utf-8"))
     permissions = base.setdefault("permissions", {})
@@ -184,6 +211,8 @@ def merged_settings(claude_dir: Path, agent: Agent, project_root: str, slot_dir:
         # Pre-approve file edits only in the agent's own folder and its ticket slot.
         for folder in (check_path(project_root, "project root"), check_path(slot_dir, "slot dir")):
             permissions["allow"].append(f"Edit(/{folder}/**)")
+    if repo_dir is not None:
+        permissions.setdefault("deny", []).append(f"Edit(/{check_path(repo_dir, 'repo dir')}/**)")
     return base
 
 
@@ -206,12 +235,16 @@ def main(argv: list[str]) -> int:
     plans_cmd = sub.add_parser("plans")
     plans_cmd.add_argument("roster", type=Path)
 
+    dispatcher_cmd = sub.add_parser("dispatcher")
+    dispatcher_cmd.add_argument("roster", type=Path)
+
     settings_cmd = sub.add_parser("settings")
     settings_cmd.add_argument("roster", type=Path)
     settings_cmd.add_argument("name")
     settings_cmd.add_argument("--claude-dir", type=Path, required=True)
     settings_cmd.add_argument("--project-root", required=True)
     settings_cmd.add_argument("--slot-dir", required=True)
+    settings_cmd.add_argument("--repo-dir")
 
     args = parser.parse_args(argv)
     try:
@@ -221,7 +254,10 @@ def main(argv: list[str]) -> int:
                 check_skills(agents, args.skills_dir)
             for agent in agents:
                 flags = ("yes" if agent.notion else "no", "yes" if agent.github else "no")
-                sys.stdout.write("\t".join((agent.name, agent.display, agent.skill, agent.role, *flags)) + "\n")
+                port = str(agent.port) if agent.port is not None else "-"
+                sys.stdout.write("\t".join((agent.name, agent.display, agent.skill, agent.role, *flags, port)) + "\n")
+        elif args.command == "dispatcher":
+            sys.stdout.write(f"{load_dispatcher_port(args.roster)}\n")
         elif args.command == "plans":
             for plan, branch in load_plans(args.roster).items():
                 sys.stdout.write(f"{plan}\t{branch}\n")
@@ -233,7 +269,7 @@ def main(argv: list[str]) -> int:
             sys.stdout.write(render(template, agent, args.chat_id, args.project_root, args.slot_dir, rules))
         else:
             agent = find_agent(agents, args.name)
-            settings = merged_settings(args.claude_dir, agent, args.project_root, args.slot_dir)
+            settings = merged_settings(args.claude_dir, agent, args.project_root, args.slot_dir, args.repo_dir)
             sys.stdout.write(json.dumps(settings, indent=2) + "\n")
     except (RosterError, OSError, json.JSONDecodeError) as exc:
         sys.stderr.write(f"roster: {exc}\n")
