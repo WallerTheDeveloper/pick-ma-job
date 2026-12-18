@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import {
+  decisionRevert,
   branchFor,
   checkStart,
   decide,
@@ -176,5 +177,22 @@ describe('decide', () => {
 
   test('no change, no action', () => {
     expect(decide(change('Approved', 'Approved', 'human'), false)).toEqual([])
+  })
+})
+
+describe('decisionRevert', () => {
+  test('only the human sets Decided, Rejected or Superseded', () => {
+    expect(decisionRevert({ from: 'Proposed', to: 'Decided', editor: 'human' })).toBeNull()
+    expect(decisionRevert({ from: 'Proposed', to: 'Decided', editor: 'integration' })).toBe('Proposed')
+    expect(decisionRevert({ from: 'Decided', to: 'Superseded', editor: 'other' })).toBe('Decided')
+    expect(decisionRevert({ from: 'Open', to: 'Rejected', editor: 'integration' })).toBe('Open')
+    expect(decisionRevert({ from: null, to: 'Decided', editor: 'integration' })).toBe('Proposed')
+  })
+
+  test('anyone adds or moves Open and Proposed rows', () => {
+    expect(decisionRevert({ from: null, to: 'Proposed', editor: 'integration' })).toBeNull()
+    expect(decisionRevert({ from: 'Open', to: 'Proposed', editor: 'other' })).toBeNull()
+    expect(decisionRevert({ from: 'Decided', to: 'Decided', editor: 'integration' })).toBeNull()
+    expect(decisionRevert({ from: 'Decided', to: null, editor: 'integration' })).toBeNull()
   })
 })

@@ -577,7 +577,7 @@ def test_agents_load_the_channel_and_the_launcher_answers_its_prompt(world: dict
     status = launch(world, "status")
     assert "AGENT      WINDOW   BOT   TOKEN  NOTION EVENTS" in status
     assert "sofia      running  up    yes    on     down" in status
-    assert "mary       none     down  no     -      down" in status
+    assert "mary       none     down  no     on     down" in status
     assert "dispatcher none     down" in status
 
 

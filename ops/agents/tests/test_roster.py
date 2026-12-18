@@ -38,7 +38,8 @@ def test_repo_roster_has_the_agreed_team() -> None:
     assert skills["amelia-1"] == skills["amelia-2"] == "bmad-agent-dev"
     assert skills["murat"] == "bmad-tea"
     assert skills["smithy"] == "bmad-toolsmith"
-    assert [a.name for a in agents if a.notion] == ["sofia", "amelia-1", "amelia-2"]
+    # Every agent but the lead reads Decisions and Knowledge in Notion (D-144).
+    assert [a.name for a in agents if not a.notion] == ["lead"]
     # Opus for the developers, the architect and the toolsmith, Sonnet for the rest (thread decisions, 2026-12-17).
     assert {a.name for a in agents if a.model == "opus"} == {"winston", "amelia-1", "amelia-2", "smithy"}
     assert {a.name for a in agents if a.model == "sonnet"} == {"lead", "mary", "john", "sally", "sofia", "murat"}
@@ -181,7 +182,7 @@ def test_list_output_is_tab_separated(capsys: pytest.CaptureFixture[str]) -> Non
     assert len(lines) == 10
     assert lines[0].split("\t")[:3] == ["lead", "Lead", "bmad"]
     assert lines[0].split("\t")[4:] == ["no", "no", "8801", "sonnet"]
-    assert [line.split("\t")[4] for line in lines].count("yes") == 3
+    assert [line.split("\t")[4] for line in lines].count("yes") == 9
     assert [line.split("\t")[0] for line in lines if line.split("\t")[5] == "yes"] == ["sofia", "amelia-1", "amelia-2"]
 
 
@@ -206,7 +207,11 @@ def test_launcher_window_names_are_reserved(tmp_path: Path, name: str) -> None:
 
 
 def test_repo_plans_map_each_plan_to_its_release_branch(capsys: pytest.CaptureFixture[str]) -> None:
-    expected = {"v2.0.0-landing": "release/v2.0.0", "agent-test": "release/agent-test"}
+    expected = {
+        "v2.0.0-landing": "release/v2.0.0",
+        "v2.0.0-prototype": "release/v2.0.0",
+        "agent-test": "release/agent-test",
+    }
     assert roster.load_plans(ROSTER_FILE) == expected
     assert roster.main(["plans", str(ROSTER_FILE)]) == 0
     assert capsys.readouterr().out == "".join(f"{plan}\t{branch}\n" for plan, branch in expected.items())

@@ -172,3 +172,50 @@ describe('Notion createDraft', () => {
     })
   })
 })
+
+describe('Notion Decisions', () => {
+  test('decisions reads No, Decision, Status (a select) and who edited last', async () => {
+    const fetchImpl = (async () =>
+      new Response(
+        JSON.stringify({
+          results: [
+            {
+              object: 'page',
+              id: 'd1',
+              last_edited_by: { id: 'u1' },
+              properties: {
+                Decision: { title: [{ plain_text: 'Ship it.' }] },
+                No: { unique_id: { number: 139 } },
+                Status: { select: { name: 'Proposed' } },
+              },
+            },
+            { object: 'page', id: 'gone', in_trash: true, properties: {} },
+          ],
+          has_more: false,
+        }),
+      )) as unknown as typeof fetch
+    expect(await new Notion('tok', [], fetchImpl, 'https://n').decisions('dec')).toEqual([
+      { id: 'd1', number: 139, name: 'Ship it.', status: 'Proposed', lastEditedBy: 'u1' },
+    ])
+  })
+
+  test('createDecision adds a row with Status and Source and returns the D-number and URL', async () => {
+    const calls: { url: string; body: any }[] = []
+    const fetchImpl = (async (url: string, init: RequestInit) => {
+      calls.push({ url, body: JSON.parse(String(init.body)) })
+      return new Response(JSON.stringify({ id: 'new', url: 'https://www.notion.so/new', properties: { No: { unique_id: { number: 147 } } } }))
+    }) as unknown as typeof fetch
+    const notion = new Notion('tok', [], fetchImpl, 'https://n')
+    expect(await notion.createDecision('dec', 'Ship it.', 'Proposed', 'Sofia (sofia), 2026-12-18', '')).toBe('D-147 https://www.notion.so/new')
+    expect(calls[0]!.body).toEqual({
+      parent: { type: 'data_source_id', data_source_id: 'dec' },
+      properties: {
+        Decision: { title: [{ type: 'text', text: { content: 'Ship it.' } }] },
+        Status: { select: { name: 'Proposed' } },
+        Source: { rich_text: [{ type: 'text', text: { content: 'Sofia (sofia), 2026-12-18' } }] },
+      },
+    })
+    await notion.setDecisionStatus('d1', 'Proposed')
+    expect(calls[1]!).toEqual({ url: 'https://n/v1/pages/d1', body: { properties: { Status: { select: { name: 'Proposed' } } } } })
+  })
+})

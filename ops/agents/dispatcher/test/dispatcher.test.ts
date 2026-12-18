@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, test } from 'bun:test'
 import type { Activity } from '../src/control.ts'
 import { Dispatcher, feedbackText, httpTransport, type Delivery } from '../src/dispatcher.ts'
 import type { Feedback, PullRequest } from '../src/github.ts'
-import type { TicketPage } from '../src/notion.ts'
+import type { DecisionPage, TicketPage } from '../src/notion.ts'
 import type { Editor, Ticket } from '../src/rules.ts'
 import { emptyState, type AgentEvent, type State } from '../src/state.ts'
 import type { Pending } from '../src/telegram.ts'
@@ -51,6 +51,9 @@ class World {
   state: State = emptyState()
   saves = 0
   drafts: { title: string; body: string }[] = []
+  decisionRows = new Map<string, DecisionPage>()
+  decisionWrites: { page: string; status: string }[] = []
+  proposed: { title: string; status: string; source: string; body: string }[] = []
   // Sessions, for a dispatcher that runs them (managed).
   time = T0
   running = new Set<string>()
@@ -62,6 +65,11 @@ class World {
   polled: string[] = []
   confirmed: string[] = []
   told: { agent: string; text: string }[] = []
+
+  decide(id: string, status: string | null, editor = 'human', number = 1): void {
+    const row = this.decisionRows.get(id)
+    this.decisionRows.set(id, { id, number: row?.number ?? number, name: row?.name ?? 'A decision', status, lastEditedBy: editor })
+  }
 
   set(t: Ticket, editor = 'human'): void {
     this.pages.set(t.id, { ticket: { ...t }, editor })
@@ -123,6 +131,7 @@ class World {
       : {}
     return new Dispatcher({
       dataSource: 'ds',
+      decisionsSource: 'dec',
       developers: ['amelia-1', 'amelia-2'],
       productOwner: 'sofia',
       lead: 'lead',
@@ -148,6 +157,18 @@ class World {
         createDraft: async (_dataSource, title, body) => {
           this.drafts.push({ title, body })
           return `https://www.notion.so/draft-${this.drafts.length}`
+        },
+        decisions: async (source) => {
+          if (source !== 'dec') throw new Error(`wrong Decisions source ${source}`)
+          return [...this.decisionRows.values()].map((row) => ({ ...row }))
+        },
+        setDecisionStatus: async (page, status) => {
+          this.decisionWrites.push({ page, status })
+          this.decide(page, status, 'bot')
+        },
+        createDecision: async (_source, title, status, source, body) => {
+          this.proposed.push({ title, status, source, body })
+          return `D-${146 + this.proposed.length} https://www.notion.so/d`
         },
       },
       github: {
@@ -834,5 +855,65 @@ describe('httpTransport', () => {
     expect(await transport.isUp('sofia')).toBe(false)
     status = 200
     expect(await transport.isUp('sofia')).toBe(true)
+  })
+})
+
+describe('Decisions guard', () => {
+  const alerts = () => world.delivered.filter((d) => d.agent === 'lead' && d.event.type === 'alert').map((d) => d.event.text)
+
+  test('the first poll records the rows and takes no action', async () => {
+    world.decide('d1', 'Decided', 'bot', 1)
+    await dispatcher.tick()
+    expect(world.decisionWrites).toEqual([])
+    expect(world.state.decisionsSeeded).toBe(true)
+    expect(world.state.decisionStatuses).toEqual({ d1: 'Decided' })
+  })
+
+  test('an agent setting Decided, Rejected or Superseded is set back and the human is told', async () => {
+    world.decide('d1', 'Proposed', 'human', 139)
+    world.decide('d2', 'Decided', 'human', 140)
+    await dispatcher.tick()
+    world.decide('d1', 'Decided', 'bot')
+    world.decide('d2', 'Superseded', 'stranger')
+    await dispatcher.tick()
+    expect(world.decisionWrites).toEqual([
+      { page: 'd1', status: 'Proposed' },
+      { page: 'd2', status: 'Decided' },
+    ])
+    expect(alerts()).toEqual([
+      'D-139 was set to Decided by an agent. Only you set Decided, Rejected or Superseded, so the dispatcher set it back to Proposed.',
+      'D-140 was set to Superseded by someone other than the human. Only you set Decided, Rejected or Superseded, so the dispatcher set it back to Decided.',
+    ])
+    // The revert itself is not acted on again.
+    await dispatcher.tick()
+    expect(world.decisionWrites).toHaveLength(2)
+  })
+
+  test('the human sets any status; agents add and move Open and Proposed rows', async () => {
+    world.decide('d1', 'Proposed', 'human')
+    await dispatcher.tick()
+    world.decide('d1', 'Decided', 'human')
+    world.decide('d2', 'Proposed', 'bot', 2)
+    world.decide('d3', 'Open', 'bot', 3)
+    await dispatcher.tick()
+    expect(world.decisionWrites).toEqual([])
+    expect(alerts()).toEqual([])
+    expect(world.state.decisionStatuses).toEqual({ d1: 'Decided', d2: 'Proposed', d3: 'Open' })
+  })
+
+  test('a new row created as Decided by an agent becomes Proposed', async () => {
+    await dispatcher.tick()
+    world.decide('d9', 'Decided', 'bot', 150)
+    await dispatcher.tick()
+    expect(world.decisionWrites).toEqual([{ page: 'd9', status: 'Proposed' }])
+  })
+
+  test('proposeDecision adds a Proposed decision or an Open question with the agent as source', async () => {
+    expect(await dispatcher.proposeDecision('sofia', 'decision', 'Ship without sign-up.', 'Why.')).toBe('D-147 https://www.notion.so/d')
+    await dispatcher.proposeDecision('sofia', 'question', 'Which countries first?', '')
+    expect(world.proposed).toEqual([
+      { title: 'Ship without sign-up.', status: 'Proposed', source: 'sofia, 2026-12-16', body: 'Why.' },
+      { title: 'Which countries first?', status: 'Open', source: 'sofia, 2026-12-16', body: '' },
+    ])
   })
 })

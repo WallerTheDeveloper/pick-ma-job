@@ -30,6 +30,8 @@ export type Roster = {
   port: number
   /** Notion data source of the Tickets database. */
   dataSource: string
+  /** Notion data source of the Decisions database; null when not set. */
+  decisionsSource: string | null
   /** Developer slots, in the order they are handed tickets. */
   developers: string[]
   productOwner: string
@@ -118,6 +120,10 @@ export function parseRoster(text: string): Roster {
   if (typeof section.notion_data_source !== 'string' || !NOTION_ID.test(section.notion_data_source)) {
     throw new ConfigError('[dispatcher] notion_data_source must be the Tickets data source id')
   }
+  const decisions = section.decisions_data_source
+  if (decisions !== undefined && (typeof decisions !== 'string' || !NOTION_ID.test(decisions))) {
+    throw new ConfigError('[dispatcher] decisions_data_source must be the Decisions data source id')
+  }
 
   const agentNamed = (name: unknown, what: string): RosterAgent => {
     const agent = typeof name === 'string' ? agents.get(name) : undefined
@@ -144,6 +150,7 @@ export function parseRoster(text: string): Roster {
     plans,
     port,
     dataSource: section.notion_data_source,
+    decisionsSource: decisions ?? null,
     developers,
     productOwner: po.name,
     lead: lead.name,

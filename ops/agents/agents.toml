@@ -21,6 +21,7 @@
 #            Without it, Claude Code's default model runs (Opus on the Pro plan).
 #   notion   optional, default false. true gives the agent the Notion tools, acting as the
 #            "PMJ agents" integration, once NOTION_TOKEN is in ~/.config/pmj-agents/.env.
+#            Agents read the Decisions database and the Knowledge pages with them (D-144).
 #   github   optional, default false. true makes the agent a workflow agent: it follows
 #            the pmj-ticket-workflow skill, and may commit, push its own agent/* branch and
 #            open PRs (claude/role-workflow.json). Others get claude/role-readonly.json.
@@ -28,8 +29,8 @@
 # [plans] maps each Notion "Plan" to the release branch its PRs target. Agents never
 # open PRs into master; the human creates the release branch and merges it into master.
 #
-# [dispatcher] configures ops/agents/dispatcher: its port on 127.0.0.1, the Notion data source
-# of the Tickets database, the developer slots that get Approved tickets (each needs
+# [dispatcher] configures ops/agents/dispatcher: its port on 127.0.0.1, the Notion data sources
+# of the Tickets and Decisions databases, the developer slots that get Approved tickets (each needs
 # github = true and notion = true), the product owner who gets Changes Requested, and the
 # agent who gets the dispatcher's alerts and passes them to the human.
 
@@ -48,6 +49,7 @@ skill = "bmad-agent-analyst"
 model = "sonnet"
 port = 8802
 role = "Business analyst: market, domain and competitor research on request."
+notion = true
 
 [[agent]]
 name = "john"
@@ -56,6 +58,7 @@ skill = "bmad-agent-pm"
 model = "sonnet"
 port = 8803
 role = "Product manager: requirements and PRDs on request."
+notion = true
 
 [[agent]]
 name = "sally"
@@ -64,6 +67,7 @@ skill = "bmad-agent-ux-designer"
 model = "sonnet"
 port = 8804
 role = "UX designer: UX and visual design on request."
+notion = true
 
 [[agent]]
 name = "winston"
@@ -72,6 +76,7 @@ skill = "bmad-agent-architect"
 model = "opus"
 port = 8805
 role = "Architect: technical architecture and design decisions on request."
+notion = true
 
 [[agent]]
 name = "sofia"
@@ -110,6 +115,7 @@ skill = "bmad-tea"
 model = "sonnet"
 port = 8807
 role = "Test architect: test strategy and test reviews on request."
+notion = true
 
 [[agent]]
 name = "smithy"
@@ -118,15 +124,20 @@ skill = "bmad-toolsmith"
 model = "opus"
 port = 8808
 role = "Toolsmith: builds new agents and skills for the team."
+notion = true
 
 [plans]
 "v2.0.0-landing" = "release/v2.0.0"
+"v2.0.0-prototype" = "release/v2.0.0"
 # Test tickets for the team's end-to-end check (ops/agents/docs/). Its PRs are never merged into master.
 "agent-test" = "release/agent-test"
 
 [dispatcher]
 port = 8790
 notion_data_source = "433012c7-399b-8184-8b3c-000b3cbe1ab4"
+# The Decisions database: only the human sets Decided, Rejected or Superseded (D-140), and
+# agents add rows as Proposed or Open with the propose_decision tool.
+decisions_data_source = "43a012c7-399b-816f-890d-000ba0952c0e"
 developers = ["amelia-1", "amelia-2"]
 product_owner = "sofia"
 lead = "lead"

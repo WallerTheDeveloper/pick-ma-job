@@ -15,6 +15,7 @@ import {
   branchFor,
   checkStart,
   decide,
+  decisionRevert,
   ticketRef,
   type Action,
   type Assignment,
@@ -22,7 +23,7 @@ import {
   type Ticket,
 } from './rules.ts'
 import type { AgentEvent, State } from './state.ts'
-import type { TicketPage } from './notion.ts'
+import { decisionRef, type DecisionPage, type TicketPage } from './notion.ts'
 import type { TelegramPort } from './telegram.ts'
 
 const MAX_EVENT_TEXT = 15_000
@@ -45,6 +46,10 @@ export type NotionPort = {
   comment(pageId: string, text: string): Promise<void>
   /** Creates an Agent ticket in Draft; resolves with its URL. */
   createDraft(dataSource: string, title: string, body: string): Promise<string>
+  decisions(dataSource: string): Promise<DecisionPage[]>
+  setDecisionStatus(pageId: string, status: string): Promise<void>
+  /** Adds a Decisions row; resolves with "D-<n> <url>". */
+  createDecision(dataSource: string, title: string, status: string, source: string, body: string): Promise<string>
 }
 export type GitHubPort = {
   login(): Promise<string>
@@ -63,6 +68,8 @@ export type Transport = {
 
 export type DispatcherOptions = {
   dataSource: string
+  /** Data source of the Decisions database. Without it, Decisions are neither guarded nor writable. */
+  decisionsSource?: string
   developers: string[]
   productOwner: string
   lead: string
@@ -161,6 +168,11 @@ export class Dispatcher {
       } catch (err) {
         this.o.log(`Notion poll failed: ${message(err)}`)
       }
+      try {
+        await this.pollDecisions()
+      } catch (err) {
+        this.o.log(`Decisions poll failed: ${message(err)}`)
+      }
       if (boardRead) {
         try {
           await this.startQueued()
@@ -242,6 +254,53 @@ export class Dispatcher {
       }
       delete state.involved[id]
     }
+  }
+
+  /**
+   * Only the human sets a decision to Decided, Rejected or Superseded (D-140). Anyone else's such
+   * change is set back, and the human is told through the lead.
+   */
+  private async pollDecisions(): Promise<void> {
+    const source = this.o.decisionsSource
+    if (!source) return
+    const pages = await this.o.notion.decisions(source)
+    const { state } = this
+    if (!state.decisionsSeeded) {
+      for (const page of pages) state.decisionStatuses[page.id] = page.status
+      state.decisionsSeeded = true
+      this.o.log(`first Decisions poll: recorded ${pages.length} rows and took no action`)
+      return
+    }
+    const seen = new Set<string>()
+    for (const page of pages) {
+      seen.add(page.id)
+      const known = Object.hasOwn(state.decisionStatuses, page.id)
+      const from = known ? state.decisionStatuses[page.id]! : null
+      if (known && from === page.status) continue
+      const ref = decisionRef(page)
+      let editor: Editor
+      try {
+        editor = await this.o.notion.editorOf(page.lastEditedBy)
+      } catch (err) {
+        this.o.log(`${ref}: cannot tell who changed it (${message(err)}); will retry`)
+        continue
+      }
+      const back = decisionRevert({ from, to: page.status, editor })
+      if (back === null) {
+        state.decisionStatuses[page.id] = page.status
+        continue
+      }
+      const who = editor === 'integration' ? 'an agent' : 'someone other than the human'
+      try {
+        await this.o.notion.setDecisionStatus(page.id, back)
+        state.decisionStatuses[page.id] = back
+        this.alert(`${ref} was set to ${page.status} by ${who}. Only you set Decided, Rejected or Superseded, so the dispatcher set it back to ${back}.`)
+      } catch (err) {
+        this.alert(`${ref} was set to ${page.status} by ${who}, and setting it back to ${back} failed (${message(err)}). Set it yourself.`)
+        state.decisionStatuses[page.id] = page.status
+      }
+    }
+    for (const id of Object.keys(state.decisionStatuses)) if (!seen.has(id)) delete state.decisionStatuses[id]
   }
 
   private async apply(action: Action, ticket: Ticket): Promise<void> {
@@ -488,6 +547,21 @@ export class Dispatcher {
     const url = await this.o.notion.createDraft(this.o.dataSource, title, body)
     this.o.log(`${from} added backlog "${title}": ${url}`)
     return url
+  }
+
+  /**
+   * Adds a decision as Proposed, or an open question as Open, to Decisions. Only the human moves
+   * it on. Resolves with "D-<n> <url>".
+   */
+  async proposeDecision(from: string, kind: 'decision' | 'question', title: string, text: string): Promise<string> {
+    const source = this.o.decisionsSource
+    if (!source) throw new Error('the Decisions database is not configured ([dispatcher] decisions_data_source)')
+    const status = kind === 'question' ? 'Open' : 'Proposed'
+    const name = this.display(from)
+    const origin = `${name === from ? from : `${name} (${from})`}, ${this.now().slice(0, 10)}`
+    const created = await this.o.notion.createDecision(source, title, status, origin, text)
+    this.o.log(`${from} added ${status} "${title}": ${created}`)
+    return created
   }
 
   private async refreshRunning(): Promise<boolean> {

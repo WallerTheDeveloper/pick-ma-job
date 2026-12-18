@@ -72,7 +72,7 @@ Events arrive as `<channel source="pmj-events" type="…" ticket="PMJ-<n>" …>`
 
 - **`pr_not_approved`:** read every review and comment on the PR (`gh pr view <pr> --comments`, `gh api repos/{owner}/{repo}/pulls/<pr>/comments`). Ask what's unclear as a PR comment with `gh pr comment`, not in Telegram. Fix in the same worktree and branch, then repeat steps 5 to 9.
 - **`pr_comment`:** answer a question as a PR comment. Change code only after your human sets Not Approved After PR.
-- **`pr_merged`:** set Status to Done and tell your human in one line. The dispatcher removes the worktree; don't.
+- **`pr_merged`:** if the merged change makes a Knowledge page in Notion (the child pages of "Knowledge" under Project Management) or a README in the repository describe the system wrongly, update that page now, or add the README fix with `add_backlog` (D-145). Then set Status to Done and tell your human in one line. The dispatcher removes the worktree; don't.
 - **`ticket_dropped`:** your human dropped the ticket, at any step. Stop work on it, push nothing more, and tell your human in one line what was left unfinished. Leave the worktree as it is: the dispatcher removes it when it has no uncommitted changes, and the branch stays.
 - After Done or Dropped, `prepare_clear` follows: add follow-up work the ticket left, and anything else unfinished, with `add_backlog`.
 - If your context doesn't hold the ticket (a fresh session, or after your human's `/clear`), its worktree is `pmj-<n>` in your slot folder and its branch is the one checked out there. Read the ticket and the PR again before you act.

@@ -21,6 +21,26 @@ export const PROPS = {
   prLink: 'PR link',
 } as const
 
+/** Property names of the Decisions database. "No" is its unique ID: D-<No>. */
+export const DECISION_PROPS = {
+  name: 'Decision',
+  number: 'No',
+  status: 'Status',
+  source: 'Source',
+} as const
+
+export type DecisionPage = {
+  id: string
+  number: number | null
+  name: string
+  status: string | null
+  lastEditedBy: string | null
+}
+
+export function decisionRef(page: { id: string; number: number | null }): string {
+  return page.number === null ? page.id : `D-${page.number}`
+}
+
 export class NotionError extends Error {
   constructor(
     message: string,
@@ -58,6 +78,27 @@ export function parsePage(page: Json): TicketPage {
     },
     lastEditedBy: typeof page.last_edited_by?.id === 'string' ? page.last_edited_by.id : null,
   }
+}
+
+/** A page from the Decisions data source -> DecisionPage. */
+export function parseDecision(page: Json): DecisionPage {
+  const props: Json = page.properties ?? {}
+  const number = props[DECISION_PROPS.number]?.unique_id?.number
+  return {
+    id: String(page.id),
+    number: typeof number === 'number' ? number : null,
+    name: plain(props[DECISION_PROPS.name]?.title).trim(),
+    status: props[DECISION_PROPS.status]?.select?.name ?? null,
+    lastEditedBy: typeof page.last_edited_by?.id === 'string' ? page.last_edited_by.id : null,
+  }
+}
+
+function textBlocks(body: string): Json[] {
+  return paragraphs(body).map((content) => ({
+    object: 'block',
+    type: 'paragraph',
+    paragraph: { rich_text: [{ type: 'text', text: { content } }] },
+  }))
 }
 
 /** Text -> paragraphs of at most 2000 characters, Notion's limit for one rich text item. */
@@ -113,9 +154,9 @@ export class Notion {
     return this.botId
   }
 
-  /** Every page of the data source, all pages of results. */
-  async tickets(dataSource: string): Promise<TicketPage[]> {
-    const pages: TicketPage[] = []
+  /** Every page of a data source that isn't in the trash, all pages of results. */
+  private async queryAll(dataSource: string, what: string): Promise<Json[]> {
+    const pages: Json[] = []
     let cursor: string | undefined
     for (let round = 0; round < 50; round++) {
       const result = await this.request('POST', `/v1/data_sources/${dataSource}/query`, {
@@ -123,12 +164,22 @@ export class Notion {
         ...(cursor ? { start_cursor: cursor } : {}),
       })
       for (const page of result.results ?? []) {
-        if (page?.object === 'page' && page.in_trash !== true) pages.push(parsePage(page))
+        if (page?.object === 'page' && page.in_trash !== true) pages.push(page)
       }
       if (!result.has_more || !result.next_cursor) return pages
       cursor = String(result.next_cursor)
     }
-    throw new NotionError('the Tickets data source has more than 5000 pages', 0)
+    throw new NotionError(`the ${what} data source has more than 5000 pages`, 0)
+  }
+
+  /** Every ticket of the Tickets data source. */
+  async tickets(dataSource: string): Promise<TicketPage[]> {
+    return (await this.queryAll(dataSource, 'Tickets')).map(parsePage)
+  }
+
+  /** Every row of the Decisions data source. */
+  async decisions(dataSource: string): Promise<DecisionPage[]> {
+    return (await this.queryAll(dataSource, 'Decisions')).map(parseDecision)
   }
 
   /**
@@ -162,13 +213,32 @@ export class Notion {
         [PROPS.origin]: { select: { name: 'Agent' } },
         [PROPS.status]: { status: { name: 'Draft' } },
       },
-      children: paragraphs(body).map((content) => ({
-        object: 'block',
-        type: 'paragraph',
-        paragraph: { rich_text: [{ type: 'text', text: { content } }] },
-      })),
+      children: textBlocks(body),
     })
     return String(result.url ?? result.id)
+  }
+
+  /** Decisions' Status is a select, not a status property. */
+  async setDecisionStatus(pageId: string, status: string): Promise<void> {
+    await this.request('PATCH', `/v1/pages/${pageId}`, {
+      properties: { [DECISION_PROPS.status]: { select: { name: status } } },
+    })
+  }
+
+  /** Adds a row to Decisions. Resolves with "D-<n> <url>", or the URL when Notion gives no number. */
+  async createDecision(dataSource: string, title: string, status: string, source: string, body: string): Promise<string> {
+    const result = await this.request('POST', '/v1/pages', {
+      parent: { type: 'data_source_id', data_source_id: dataSource },
+      properties: {
+        [DECISION_PROPS.name]: { title: [{ type: 'text', text: { content: title.slice(0, MAX_TEXT) } }] },
+        [DECISION_PROPS.status]: { select: { name: status } },
+        [DECISION_PROPS.source]: { rich_text: [{ type: 'text', text: { content: source.slice(0, MAX_TEXT) } }] },
+      },
+      ...(body.trim() === '' ? {} : { children: textBlocks(body) }),
+    })
+    const url = String(result.url ?? result.id)
+    const number = result.properties?.[DECISION_PROPS.number]?.unique_id?.number
+    return typeof number === 'number' ? `D-${number} ${url}` : url
   }
 
   async comment(pageId: string, text: string): Promise<void> {

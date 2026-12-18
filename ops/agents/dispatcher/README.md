@@ -40,6 +40,8 @@ Every 10 seconds (`PMJ_WAKE_SECONDS`) the dispatcher looks after the sessions, t
 | An agent has had no turn for 60 minutes (`PMJ_IDLE_STOP_MINUTES`) | `launch.sh stop <name>`, unless it owns a ticket, has events waiting, is being cleared, or is busy. |
 | The human writes to a stopped agent's bot | The bot answers `Starting <Name>.`, and the dispatcher starts the agent, whose Telegram plugin then receives the message. A lone `/clear` is answered and dropped without starting the agent. Messages from anyone else are dropped, as the plugin would. |
 
+**Decisions (D-140).** When `decisions_data_source` is set, every poll also reads the Decisions database. A row set to Decided, Rejected or Superseded by anyone but the human is set back to its previous status (a new row to Proposed), and the lead is alerted. The first poll only records the rows. `propose_decision(decision, kind, context)` POSTs to `/decision`, which adds a row with Status Proposed (kind `decision`) or Open (kind `question`), Source "<Name> (<name>), <date>" and the context as paragraphs, and answers "D-<n> <url>". The dispatcher writes it with its own `NOTION_TOKEN`.
+
 **Backlog.** `add_backlog(title, text)` POSTs to the dispatcher's `/backlog`, which creates a page in the Tickets data source with Origin Agent, Status Draft, and the text as paragraphs ending "Added as backlog by <Name> (<name>)." The dispatcher writes it with its own `NOTION_TOKEN`, so agents without Notion tools can add backlog too.
 
 **Telegram.** For stopped agents only, the dispatcher calls the Bot API with the agent's token from `~/.config/pmj-agents/telegram/<name>/.env` (mode 600): `getUpdates` without an offset, which shows waiting messages without taking them, and with an offset only to drop a lone `/clear` or strangers' messages ([getUpdates](https://core.telegram.org/bots/api#getupdates): a message stays until a call with a higher offset confirms it, for at most 24 hours). It never polls a running agent's bot, because the plugin is that bot's only poller and a second one gets 409 Conflict. Errors are logged without the URL, which holds the token.
@@ -48,7 +50,7 @@ Every 10 seconds (`PMJ_WAKE_SECONDS`) the dispatcher looks after the sessions, t
 
 | Where | What |
 |---|---|
-| `ops/agents/agents.toml`, `[dispatcher]` | `port` on 127.0.0.1 (8790), `notion_data_source` (the Tickets data source), `developers`, `product_owner`, `lead` |
+| `ops/agents/agents.toml`, `[dispatcher]` | `port` on 127.0.0.1 (8790), `notion_data_source` (the Tickets data source), optional `decisions_data_source` (the Decisions data source), `developers`, `product_owner`, `lead` |
 | `ops/agents/agents.toml`, `[plans]` and each agent's `port` | release branch per Plan; each agent's channel port |
 | `~/.config/pmj-agents/.env` (mode 600) | `NOTION_TOKEN` (the "PMJ agents" integration); `GH_TOKEN` (the machine account's token); optional `NOTION_HUMAN_USER_IDS` and `GITHUB_HUMAN_LOGINS`, comma-separated |
 | `~/.config/pmj-agents/events-secret` (mode 600) | the secret shared with the channels, one line of at least 32 characters |
@@ -87,5 +89,5 @@ It has no runtime dependencies. `launch.sh start` runs it in the tmux window `di
 
 ## Cost (ESTIMATE)
 
-$0 a month. It uses no Claude usage and runs on the PC that already runs the agents. API calls per minute: 1 Notion query (100 tickets a page), plus one user lookup per new editor, cached, plus one page per `add_backlog`; on GitHub, 1 call per assigned ticket plus 3 per open PR, so 8 with both slots on open PRs, which is 480 an hour. On Telegram, one `getUpdates` per stopped agent every 10 seconds: at most 10 × 6 = 60 a minute. The Bot API is free.
+$0 a month. It uses no Claude usage and runs on the PC that already runs the agents. API calls per minute: 1 Notion query (100 tickets a page) and 2 for Decisions (146 rows, 100 a page), plus one user lookup per new editor, cached, plus one page per `add_backlog` or `propose_decision` and one write per reverted decision; on GitHub, 1 call per assigned ticket plus 3 per open PR, so 8 with both slots on open PRs, which is 480 an hour. On Telegram, one `getUpdates` per stopped agent every 10 seconds: at most 10 × 6 = 60 a minute. The Bot API is free.
 Limits it stays under (FACT): Notion allows 180 requests a minute per connection on non-Business plans and about 3 queries a second ([request limits](https://developers.notion.com/reference/request-limits)); GitHub allows 5,000 requests an hour for a personal access token ([rate limits](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api)).

@@ -1,10 +1,14 @@
 // The dispatcher's HTTP side on 127.0.0.1. Agents' channels POST here: messages for other agents
 // (/agent-message), a request to clear the agent's own context (/clear-request) and unfinished
-// work to keep as a Draft ticket (/backlog).
+// work to keep as a Draft ticket (/backlog) and a decision or open question for Decisions (/decision).
 
 import { AGENT_NAME, checkRequest, MAX_BODY_BYTES, MAX_TEXT_CHARS } from '../../channel/src/core.ts'
 
 export const MAX_TITLE_CHARS = 200
+/** A decision is one line in the Decisions database's title. */
+export const MAX_DECISION_CHARS = 1000
+
+export type DecisionKind = 'decision' | 'question'
 
 export type HandlerOptions = {
   secret: string
@@ -12,6 +16,7 @@ export type HandlerOptions = {
   agentMessage: (from: string, to: string, text: string) => Promise<'delivered' | 'queued'>
   clearRequest: (agent: string) => Promise<'accepted' | 'unavailable'>
   addBacklog: (from: string, title: string, text: string) => Promise<string>
+  proposeDecision: (from: string, kind: DecisionKind, title: string, text: string) => Promise<string>
 }
 
 export class MessageError extends Error {}
@@ -46,6 +51,25 @@ export function parseBacklog(raw: unknown, agents: Set<string>): { from: string;
   return { from, title, text: body.text.trim() }
 }
 
+export function parseDecision(
+  raw: unknown,
+  agents: Set<string>,
+): { from: string; kind: DecisionKind; title: string; text: string } {
+  const body = objectBody(raw)
+  const from = rosterAgent(body, 'from', agents)
+  const kind = body.kind ?? 'decision'
+  if (kind !== 'decision' && kind !== 'question') throw new MessageError('kind must be decision or question')
+  const title = typeof body.title === 'string' ? body.title.trim() : ''
+  if (title === '') throw new MessageError('title is required')
+  if (title.length > MAX_DECISION_CHARS || /[\r\n]/.test(title)) {
+    throw new MessageError(`title must be one line of at most ${MAX_DECISION_CHARS} characters`)
+  }
+  if (body.text !== undefined && typeof body.text !== 'string') throw new MessageError('text must be a string')
+  const text = typeof body.text === 'string' ? body.text.trim() : ''
+  if (text.length > MAX_TEXT_CHARS) throw new MessageError('text is too long')
+  return { from, kind, title, text }
+}
+
 export function parseAgentMessage(raw: unknown, agents: Set<string>): { from: string; to: string; text: string } {
   const body = objectBody(raw)
   for (const key of ['from', 'to'] as const) rosterAgent(body, key, agents)
@@ -63,7 +87,7 @@ export function makeHandler(options: HandlerOptions): (req: Request) => Promise<
     if (refusal) return new Response(refusal.reason, { status: refusal.status })
     if (isHealth) return new Response('ok')
 
-    if (!['/agent-message', '/clear-request', '/backlog'].includes(url.pathname)) {
+    if (!['/agent-message', '/clear-request', '/backlog', '/decision'].includes(url.pathname)) {
       return new Response('not found', { status: 404 })
     }
     if (req.method !== 'POST') return new Response('POST only', { status: 405 })
@@ -93,6 +117,14 @@ export function makeHandler(options: HandlerOptions): (req: Request) => Promise<
           return new Response(await options.addBacklog(from, title, text), { status: 201 })
         } catch (err) {
           return new Response(`Notion refused the page: ${err instanceof Error ? err.message : String(err)}`, { status: 502 })
+        }
+      }
+      if (url.pathname === '/decision') {
+        const { from, kind, title, text } = parseDecision(raw, options.agents)
+        try {
+          return new Response(await options.proposeDecision(from, kind, title, text), { status: 201 })
+        } catch (err) {
+          return new Response(`not added: ${err instanceof Error ? err.message : String(err)}`, { status: 502 })
         }
       }
       const parsed = parseAgentMessage(raw, options.agents)
