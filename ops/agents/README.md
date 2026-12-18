@@ -9,7 +9,7 @@ Step 1, in place: the agents chat, read and research. Step 2 adds the ticket wor
 | lead | `bmad` | Sonnet | questions about the team and BMAD, and which agent to ask |
 | mary | `bmad-agent-analyst` | Sonnet | market, domain and competitor research |
 | john | `bmad-agent-pm` | Sonnet | requirements and PRDs |
-| sally | `bmad-agent-ux-designer` | Sonnet | UX and visual design |
+| sally | `bmad-agent-ux-designer` | Sonnet | UX and visual design, and edits in Figma |
 | winston | `bmad-agent-architect` | Opus | architecture and design decisions |
 | sofia | `bmad-agent-po` | Sonnet | agent tickets |
 | amelia-1, amelia-2 | `bmad-agent-dev` | Opus | implementing approved tickets |
@@ -34,6 +34,7 @@ The roster is `agents.toml`. Every agent follows `prompts/team-rules.md`, with `
 | `~/.config/pmj-agents/events-secret` | The secret the dispatcher and the agents' channels share. `launch.sh setup` creates it. Mode 600. |
 | `~/.local/state/pmj-agents/state.json` | The dispatcher's state: queue, slot assignments, undelivered events. Mode 600. |
 | `~/.local/state/pmj-agents/dispatcher.log` | The dispatcher's log. |
+| `~/.claude/.credentials.json` | Claude Code's sign-ins: the Claude account, and Sally's Figma sign-in under `mcpOAuth`. Mode 600. No agent may read or edit it. |
 | `~/.local/state/pmj-agents/activity/<name>` | Whether the agent's session is busy or idle, and since when, written by `claude/hooks/activity.sh`. |
 
 No secret is stored in the repo.
@@ -71,12 +72,12 @@ No secret is stored in the repo.
 9. Create one bot per agent with @BotFather (`/newbot`), for example "PMJ Sofia". Keep the tokens private.
 
 **Launcher**
-10. `~/pmj/repo/ops/agents/launch.sh setup`. It asks for your Telegram user ID, installs the Telegram channel plugin (on only in agent sessions), Notion's MCP server and the pmj-events channel, creates the events secret, sets the pre-push hook and credential helper, and creates the worktrees.
+10. `~/pmj/repo/ops/agents/launch.sh setup`. It asks for your Telegram user ID, installs the Telegram channel plugin (on only in agent sessions), Figma's plugin (on only for Sally), Notion's MCP server and the pmj-events channel, creates the events secret, sets the pre-push hook and credential helper, and creates the worktrees.
 11. For each agent, run `launch.sh set-token <name>` and paste its token. Input is hidden. This also writes an allowlist with only your user ID, so no pairing step is needed.
 12. In Telegram, open each bot and press **Start** once. A bot can't send the first message to someone who never started it.
 13. **GitHub (workflow agents and the dispatcher):** with the machine account invited to the repo with Write access, create a classic token with only the `public_repo` scope while signed in as that account, then run `launch.sh set-github-token` and paste it. Input is hidden. It checks the token with GitHub, stores it as `GH_TOKEN`, and makes the machine account the commit author in `~/pmj/repo`. Fine-grained tokens can't act on a repo where the account is only a collaborator.
 14. **Notion:** see "Notion" below.
-15. `launch.sh start`. It starts the dispatcher, if `NOTION_TOKEN` and `GH_TOKEN` are set. Agents start when they are needed (see "Saving Claude usage"): write to any bot and that agent answers in about a minute. `launch.sh start --all` starts every agent at once. `launch.sh status` shows each window and whether its bot and channel are up.
+15. `launch.sh start`. It starts the dispatcher, if `NOTION_TOKEN` and `GH_TOKEN` are set. Agents start when they are needed (see "Saving Claude usage"): write to any bot and that agent answers in about a minute. `launch.sh start --all` starts every agent at once. `launch.sh status` shows each window and whether its bot and channel are up. Then sign Sally in to Figma once: see "Figma" below.
 
 **Autostart after reboot**
 16. In Windows, open PowerShell as yourself (not as administrator) and create a logon task:
@@ -96,7 +97,7 @@ No secret is stored in the repo.
 
 | Command | Does |
 |---|---|
-| `launch.sh status` | One line per agent: tmux window, bot, token, Notion tools, pmj-events channel, model, and activity (`busy`, `idle`, `started` or `cleared`, with minutes since). Then the dispatcher: window and `/health`. |
+| `launch.sh status` | One line per agent: tmux window, bot, token, Notion tools, Figma plugin, pmj-events channel, model, and activity (`busy`, `idle`, `started` or `cleared`, with minutes since). Then the dispatcher: window and `/health`. |
 | `launch.sh attach` | Opens the tmux session (detach with `Ctrl-b d`) |
 | `launch.sh restart <name>` | Restarts one agent; `restart dispatcher` restarts the dispatcher |
 | `launch.sh stop` | Stops the dispatcher and every agent |
@@ -114,6 +115,7 @@ The same settings deny every agent its file tools on `~/.config/pmj-agents/`, wh
 
 **What an agent session loads.** Only what the launcher gives it, through the settings file it writes from `claude/agent-settings.json`:
 - **Telegram plugin.** `launch.sh setup` turns it off in the agents' user settings, and each agent's settings turn it back on. A plain `claude` run as `pmj`, such as the trust step (step 7), doesn't start it. Started there without a bot token, it fails, and Claude Code then skips it in every `pmj` session for 15 minutes, so agents started in that time have no Telegram.
+- **Figma plugin.** Only for agents with `figma = true` (Sally): `launch.sh setup` turns it off in the user settings, and `claude/figma.json` turns it on in her settings. See "Figma" below.
 - **Nothing from the Claude account.** `pmj` is signed in with your Claude account, and by default Claude Code also loads that account's claude.ai connectors, its synced plugins and skills, and the Artifact tool. The agents' settings turn all of these off, so an agent can't act through one of them as you.
 
 Every agent is also denied file edits in `~/pmj/repo`, the clone the launcher runs from. Its launcher, pre-push hook, credential helper and `notion-mcp/run.sh` run as the agents' user, so an edit there would take effect at the next start. Agents work only in their own worktrees under `~/pmj/agents/` and `~/pmj/slots/`. As with the secrets folder, Bash commands aren't fully covered: don't approve a command that changes `~/pmj/repo`.
@@ -162,13 +164,32 @@ One-time setup:
 
 Reading tickets, decisions and pages runs without a prompt. Any agent adds a decision as Proposed, or an open question as Open, with the pmj-events tool `propose_decision`, without a prompt and without Notion write access; only the human sets Decided, Rejected or Superseded, and the dispatcher sets back anyone else's change (D-140). Workflow agents also update tickets and comments without a prompt, as `pmj-ticket-workflow` allows; for any other agent with the Notion tools, every change asks the human first. Deleting blocks, moving pages and changing the database's schema are denied outright in `claude/agent-settings.json`. Sofia's ticket store, which maps BMAD's tickets to the Tickets database, is `_bmad/custom/ticketing-store-config.toml`. Run `launch.sh setup` again after a pull that changes `notion-mcp/`.
 
+## Figma
+
+Agents with `figma = true` in `agents.toml` (Sally) get Figma's own Claude Code plugin, `figma@claude-plugins-official`. It brings Figma's remote MCP server (`https://mcp.figma.com/mcp`) as the tools `mcp__plugin_figma_figma__*`, and Figma's skills, such as `figma:figma-use`, which Figma requires before an edit. `launch.sh setup` installs the plugin and turns it off in user settings, and `claude/figma.json` turns it on in Sally's settings. Her rules are `prompts/rules-figma.md`. The decisions are D-147 to D-150.
+
+- **Account.** Figma's remote server accepts only a browser sign-in, with no token or bot identity ([Figma](https://developers.figma.com/docs/figma-mcp-server/remote-server-installation)). Sally is signed in as your Figma account, so her edits show as yours in the file's version history (D-147). Before each agreed change she saves a named version.
+- **File.** She works only in "Pick Ma Job" (`wLBrzLE4RAuWs35l4D788a`) (D-149). That limit is a rule in her prompt: the sign-in reaches every file your account can open.
+- **Permissions.** Reads and the edit tools `use_figma`, `save_file_version` and `upload_assets` run without a prompt, because Sally agrees each change with you in Telegram first (D-148). Tools that spend Figma AI credits or Weave credits are denied. Any other Figma tool, such as `create_new_file`, asks you first.
+- **Limits.** On the Starter plan an account gets 20 read calls a month; tools that write are exempt ([Figma](https://developers.figma.com/docs/figma-mcp-server/rate-limits-access/)). Figma doesn't say whether your other Figma clients, such as the Figma connector in Claude, share those 20. Whether to upgrade is the open question D-150.
+
+One-time sign-in, after `launch.sh setup`:
+1. `launch.sh start sally`, then `launch.sh attach` and open Sally's window.
+2. Type `/mcp`, choose `plugin:figma:figma`, then **Authenticate**. Open the link it shows in your Windows browser, sign in to Figma and click **Allow access**.
+3. The browser then opens `http://localhost:<port>/callback`, which WSL passes to Sally's session. If the browser can't open that page, copy its whole address and run `curl -s '<address>'` in another WSL terminal as `pmj` while Sally's window still waits.
+4. `/mcp` shows figma as connected. Detach with `Ctrl-b d`.
+
+Claude Code stores the sign-in in `~/.claude/.credentials.json` and refreshes it, so a restart needs no new sign-in ([Claude Code](https://code.claude.com/docs/en/mcp)). To sign Sally out, choose **Clear authentication** in the same `/mcp` menu. `launch.sh status` shows `on` in the FIGMA column once the plugin is installed; it can't tell whether Sally is signed in.
+
 ## Cost (ESTIMATE)
 
-There are no new subscriptions: Telegram bots, BMAD and tmux are free, and the agents use the Claude Pro plan that's already paid, so this costs $0 a month. Idle sessions use no Claude usage, and a start costs none: the first turn happens only when a message or an event arrives.
+There are no new subscriptions: Telegram bots, BMAD, tmux and Figma's plugin are free, and the agents use the Claude Pro plan that's already paid, so this costs $0 a month. Idle sessions use no Claude usage, and a start costs none: the first turn happens only when a message or an event arrives.
 
 Claude usage, from the `/usage` screen of 2026-12-17 (FACT, from the human): 52% of the week used by day 3; by skill, `bmad-agent-dev` 12%, `bmad-agent-po` 7%, `bmad-agent-ux-designer` 5%, and `bmad-tea`, `bmad-agent-architect`, `bmad-agent-analyst`, `bmad-agent-pm` and `bmad-toolsmith` 4% each.
 - **Models (ESTIMATE).** Assumes Pro counts usage in proportion to API price, which Anthropic doesn't publish. The skills moved to Sonnet (po, ux, tea, analyst, pm) add up to 7 + 5 + 4 × 3 = 24% of the week; at half the price per token that becomes 12%, so the week's usage falls by about 12 points, plus the lead's share, which `/usage` doesn't list by skill.
 - **Clearing (ESTIMATE).** Each turn re-reads the whole context, mostly from the cache. A turn after a clear reads about S tokens (system prompt, rules and tools) instead of S + H (the conversation so far), so a cleared agent's turns cost S / (S + H) of what they did. With S = 30K and H = 150K, that is one sixth.
 - **Start-up turns.** 10 fewer turns for each full start.
+
+**Figma (ESTIMATE): $0 a month,** on the free Starter plan, while writing to the canvas is free during Figma's beta. After the beta, writing becomes a paid, usage-based feature at a price Figma hasn't published ([Figma](https://help.figma.com/hc/en-us/articles/39252411778583-Figma-MCP-server-FAQs)). A Professional Full seat, for 5,000 read calls a day instead of 20 a month, costs €20 a month billed monthly or €16 billed annually ([Figma](https://help.figma.com/hc/en-us/articles/27468498501527)).
 
 The dispatcher uses no Claude usage and calls only free API tiers, so it adds $0 a month; its call volume is in `dispatcher/README.md`.

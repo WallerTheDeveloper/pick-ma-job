@@ -2,8 +2,9 @@
 # Pick Ma Job agent team launcher. Runs in WSL as the agent user (see README.md).
 #
 #   launch.sh setup [--telegram-user-id ID]   check tools, store the human's Telegram id,
-#                                             install the Telegram plugin, Notion's MCP server
-#                                             and the pmj-events channel, create worktrees
+#                                             install the Telegram and Figma plugins, Notion's
+#                                             MCP server and the pmj-events channel, create
+#                                             worktrees
 #   launch.sh set-token <name>                store an agent's bot token (input hidden)
 #   launch.sh set-github-token                store the machine account's GitHub token (hidden)
 #   launch.sh start [--hold] [--all] [name...] start the dispatcher, which starts agents when they
@@ -34,6 +35,8 @@ REF="${PMJ_AGENTS_REF:-origin/master}"
 
 PLUGIN="telegram@claude-plugins-official"
 CHANNEL="plugin:$PLUGIN"
+# Figma's own plugin: its remote MCP server and skills. On only for agents with figma = true.
+FIGMA_PLUGIN="figma@claude-plugins-official"
 TG_DIR="$CONFIG_DIR/telegram"
 RUN_DIR="$CONFIG_DIR/run"
 USER_ID_FILE="$CONFIG_DIR/telegram-user-id"
@@ -72,7 +75,7 @@ need() {
 }
 
 # Roster lines: name<TAB>display<TAB>skill<TAB>role<TAB>notion<TAB>github (yes|no)<TAB>port (or -)
-# <TAB>model (or -)
+# <TAB>model (or -)<TAB>figma (yes|no)
 roster_lines() { python3 "$ROSTER_PY" list "$ROSTER"; }
 
 roster_line() {
@@ -176,6 +179,20 @@ notion_state() {
   else
     printf 'off'
   fi
+}
+
+# on | off (the agent has figma = true, but the Figma plugin isn't installed) | - (not in its
+# roster entry). The second argument, when given, is the output of `claude plugin list`.
+figma_state() {
+  local line figma plugins
+  line="$(roster_line "$1")"
+  IFS=$'\t' read -r _ _ _ _ _ _ _ _ figma <<<"$line"
+  if [[ "$figma" != "yes" ]]; then
+    printf -- '-'
+    return
+  fi
+  if (($# > 1)); then plugins="$2"; else plugins="$(claude plugin list 2>/dev/null || true)"; fi
+  if grep -qF "$FIGMA_PLUGIN" <<<"$plugins"; then printf 'on'; else printf 'off'; fi
 }
 
 # MCP config for an agent: Notion's MCP server (through notion-mcp/run.sh, which reads the
@@ -305,20 +322,25 @@ cmd_setup() {
   fi
   chmod 600 "$SECRET_FILE"
 
-  if claude plugin list 2>/dev/null | grep -q "$PLUGIN"; then
-    say "Telegram plugin already installed."
-  else
-    claude plugin install "$PLUGIN"
-  fi
-  # Only agent sessions load the plugin: each agent's --settings enables it. A plain `claude`
-  # run as this user would start it without a bot token, and after that failure Claude Code
-  # skips the plugin in every session of this user for 15 minutes.
-  local disabled
-  if disabled="$(claude plugin disable "$PLUGIN" --scope user --json 2>/dev/null)"; then
-    say "Telegram plugin turned off outside agent sessions."
-  elif ! grep -qF '"alreadyInGoalState":true' <<<"$disabled"; then
-    die "could not turn off $PLUGIN in user settings: ${disabled:-no output} (needs Claude Code 2.1.268 or later)"
-  fi
+  # Only agent sessions load the plugins: each agent's --settings enables the ones it gets.
+  # A plain `claude` run as this user would start the Telegram plugin without a bot token, and
+  # after that failure Claude Code skips the plugin in every session of this user for 15 minutes.
+  # The Figma plugin is on only for agents with figma = true (claude/figma.json).
+  local plugin label disabled
+  for plugin in "$PLUGIN" "$FIGMA_PLUGIN"; do
+    label="Telegram"
+    [[ "$plugin" == "$FIGMA_PLUGIN" ]] && label="Figma"
+    if claude plugin list 2>/dev/null | grep -qF "$plugin"; then
+      say "$label plugin already installed."
+    else
+      claude plugin install "$plugin"
+    fi
+    if disabled="$(claude plugin disable "$plugin" --scope user --json 2>/dev/null)"; then
+      say "$label plugin turned off outside agent sessions."
+    elif ! grep -qF '"alreadyInGoalState":true' <<<"$disabled"; then
+      die "could not turn off $plugin in user settings: ${disabled:-no output} (needs Claude Code 2.1.268 or later)"
+    fi
+  done
 
   # Every agent worktree shares this clone's config, so the hook and the credential helper
   # apply in all of them. The empty helper first clears helpers from other git config files.
@@ -402,10 +424,10 @@ cmd_set_token() {
 
 # shellcheck disable=SC2016 # it writes "$VAR" into the start script as it is
 start_one() {
-  local name="$1" skill github port model line wt dir rules settings slot script state notion channel=no
+  local name="$1" skill github port model figma line wt dir rules settings slot script state notion channel=no
   local -a extra_args=() claude_cmd=()
   line="$(roster_line "$name")"
-  IFS=$'\t' read -r name _ skill _ _ github port model <<<"$line"
+  IFS=$'\t' read -r name _ skill _ _ github port model figma <<<"$line"
 
   state="$(window_state "$name")"
   if [[ "$state" == "running" ]]; then
@@ -444,6 +466,9 @@ start_one() {
 
   notion="$(notion_state "$name")"
   [[ "$notion" == "off" ]] && say "$name: starting without Notion tools (needs NOTION_TOKEN in $ENV_FILE and launch.sh setup)"
+  if [[ "$figma" == "yes" && "$(figma_state "$name")" == "off" ]]; then
+    say "$name: starting without Figma tools (run launch.sh setup)"
+  fi
   if [[ "$port" != "-" ]]; then
     if channel_ready; then
       channel=yes
@@ -656,21 +681,22 @@ activity_state() {
 
 cmd_status() {
   need tmux python3
-  local name token port model events line
+  local name token port model events line plugins=""
   resolve_targets
-  printf '%-10s %-8s %-5s %-6s %-6s %-6s %-7s %s\n' AGENT WINDOW BOT TOKEN NOTION EVENTS MODEL ACTIVITY
+  command -v claude >/dev/null 2>&1 && plugins="$(claude plugin list 2>/dev/null || true)"
+  printf '%-10s %-8s %-5s %-6s %-6s %-6s %-6s %-7s %s\n' AGENT WINDOW BOT TOKEN NOTION FIGMA EVENTS MODEL ACTIVITY
   for name in "${TARGETS[@]}"; do
     token="no"
     [[ -s "$TG_DIR/$name/.env" ]] && token="yes"
     line="$(roster_line "$name")"
-    IFS=$'\t' read -r _ _ _ _ _ _ port model <<<"$line"
+    IFS=$'\t' read -r _ _ _ _ _ _ port model _ <<<"$line"
     events="-"
     if [[ "$port" != "-" ]]; then
       events="down"
       http_up "$port" && events="up"
     fi
-    printf '%-10s %-8s %-5s %-6s %-6s %-6s %-7s %s\n' "$name" "$(window_state "$name")" "$(bot_state "$name")" \
-      "$token" "$(notion_state "$name")" "$events" "$model" "$(activity_state "$name")"
+    printf '%-10s %-8s %-5s %-6s %-6s %-6s %-6s %-7s %s\n' "$name" "$(window_state "$name")" "$(bot_state "$name")" \
+      "$token" "$(notion_state "$name")" "$(figma_state "$name" "$plugins")" "$events" "$model" "$(activity_state "$name")"
   done
   events="down"
   http_up "$(dispatcher_port)" && events="up"
@@ -678,7 +704,7 @@ cmd_status() {
 }
 
 main() {
-  (($#)) || { sed -n '2,22p' "$0"; exit 1; }
+  (($#)) || { sed -n '2,23p' "$0"; exit 1; }
   local cmd="$1"
   shift
   case "$cmd" in

@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 AGENTS_DIR = Path(__file__).resolve().parents[1]
-SKILLS = ["bmad", "bmad-agent-analyst", "bmad-agent-po"]
+SKILLS = ["bmad", "bmad-agent-analyst", "bmad-agent-po", "bmad-agent-ux-designer"]
 
 pytestmark = pytest.mark.skipif(
     shutil.which("tmux") is None or shutil.which("git") is None,
@@ -171,6 +171,9 @@ def world(tmp_path: Path) -> Iterator[dict[str, object]]:
                 pass
 
 
+PLUGINS = ["telegram@claude-plugins-official", "figma@claude-plugins-official"]
+
+
 def launch(world: dict[str, object], *args: str, stdin: str | None = None) -> str:
     return run(["bash", str(world["launch"]), *args], world["env"], stdin=stdin)  # type: ignore[arg-type]
 
@@ -182,20 +185,22 @@ def test_setup_token_start_status_stop(world: dict[str, object]) -> None:
 
     out = launch(world, "setup", "--telegram-user-id", "412587349")
     assert "Setup done" in out
-    assert (state / "plugins").read_text().strip() == "telegram@claude-plugins-official"
+    assert (state / "plugins").read_text().split() == PLUGINS
     assert (config / "telegram-user-id").read_text().strip() == "412587349"
     assert (home / "pmj" / "agents" / "lead" / ".git").exists()
     assert oct((config).stat().st_mode & 0o777) == "0o700"
 
-    # The plugin is off in user settings; each agent's --settings turns it on.
-    assert "turned off outside agent sessions" in out
-    assert (state / "user-disabled").read_text().strip() == "telegram@claude-plugins-official"
+    # The plugins are off in user settings; each agent's --settings turns on the ones it gets.
+    assert "Telegram plugin turned off outside agent sessions" in out
+    assert "Figma plugin turned off outside agent sessions" in out
+    assert (state / "user-disabled").read_text().split() == PLUGINS
 
-    # A second setup doesn't reinstall the plugin, and finds it already off.
+    # A second setup doesn't reinstall the plugins, and finds them already off.
     out = launch(world, "setup")
-    assert "already installed" in out
+    assert "Telegram plugin already installed" in out and "Figma plugin already installed" in out
     assert "turned off outside agent sessions" not in out
-    assert (state / "user-disabled").read_text().strip() == "telegram@claude-plugins-official"
+    assert (state / "plugins").read_text().split() == PLUGINS
+    assert (state / "user-disabled").read_text().split() == PLUGINS
 
     launch(world, "set-token", "lead", stdin="123456:AAH-abc_def\n")
     token_dir = config / "telegram" / "lead"
@@ -575,10 +580,43 @@ def test_agents_load_the_channel_and_the_launcher_answers_its_prompt(world: dict
     assert "ops/agents/github/bin" not in (state / "env-lead").read_text()
 
     status = launch(world, "status")
-    assert "AGENT      WINDOW   BOT   TOKEN  NOTION EVENTS" in status
-    assert "sofia      running  up    yes    on     down" in status
-    assert "mary       none     down  no     on     down" in status
+    assert "AGENT      WINDOW   BOT   TOKEN  NOTION FIGMA  EVENTS" in status
+    assert "sofia      running  up    yes    on     -      down" in status
+    assert "mary       none     down  no     on     -      down" in status
+    assert "sally      none     down  no     on     on     down" in status
     assert "dispatcher none     down" in status
+
+
+def test_only_figma_agents_load_the_figma_plugin(world: dict[str, object]) -> None:
+    state: Path = world["state"]  # type: ignore[assignment]
+    launch(world, "setup", "--telegram-user-id", "1")
+    launch(world, "set-token", "sally", stdin="333:ccc\n")
+    launch(world, "set-token", "lead", stdin="222:bbb\n")
+
+    out = launch(world, "start", "sally", "lead")
+    assert "starting without Figma tools" not in out
+    assert wait_for(lambda: (state / "args-sally").exists() and (state / "args-lead").exists())
+    sally = (state / "args-sally").read_text().splitlines()
+    settings = json.loads(Path(sally[sally.index("--settings") + 1]).read_text())
+    assert settings["enabledPlugins"] == {plugin: True for plugin in PLUGINS}
+    assert "mcp__plugin_figma_figma__use_figma" in settings["permissions"]["allow"]
+    assert "mcp__plugin_figma_figma__generate_image" in settings["permissions"]["deny"]
+    rules = Path(sally[sally.index("--append-system-prompt-file") + 1]).read_text()
+    assert "wLBrzLE4RAuWs35l4D788a" in rules
+    lead = (state / "args-lead").read_text().splitlines()
+    lead_settings = json.loads(Path(lead[lead.index("--settings") + 1]).read_text())
+    assert lead_settings["enabledPlugins"] == {"telegram@claude-plugins-official": True}
+    assert not [rule for rule in lead_settings["permissions"]["allow"] if "figma" in rule]
+    assert "## Figma" not in Path(lead[lead.index("--append-system-prompt-file") + 1]).read_text()
+    status = launch(world, "status")
+    assert "sally      running  up    yes    off    on" in status
+    assert "lead       running  up    yes    -      -" in status
+
+    # Without the plugin installed, Sally starts without Figma tools and says so.
+    launch(world, "stop")
+    (state / "plugins").write_text("telegram@claude-plugins-official\n", encoding="utf-8")
+    assert "sally: starting without Figma tools (run launch.sh setup)" in launch(world, "start", "sally")
+    assert "sally      running  up    yes    off    off" in launch(world, "status")
 
 
 def test_a_prompt_naming_other_channels_is_left_to_the_human(world: dict[str, object]) -> None:
