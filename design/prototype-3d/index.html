@@ -1,0 +1,751 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pick Ma Job 3D landing</title>
+<meta name="claude:search" content="A dark, scroll-driven presentation landing page for a job-search connector for Claude. Seven pinned chapters: a 3D scene where job postings flow through three filter gates, an example chat reply that builds itself, an animated six-step connector setup, a first message that types itself, a privacy scene where the profile dissolves, a 3D coverage view, and a final call to action. Similar to a product launch page or keynote-style scrollytelling.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* VOICE  occasion: a product keynote you scroll through, calm and exact, one idea per chapter
+   IDEA   a sorting machine, then the same search followed into your chat, your settings and back out
+   PICTURE one pinned scene per chapter: 3D filter gates, a chat reply, a settings mock-up, a typing composer, a dissolving profile, 3D coverage blocks
+   COLOUR  cool near-black ground, off-white ink, grey for what is dropped, lime for what matters
+   TYPE    Geist 600 display + Geist text, Geist Mono for data labels only
+   LAYOUT  laptop: headline left, scene right, scrubber along the bottom; phone: headline, scene, active step */
+:root{color-scheme:dark;--bg:#0B0C0F;--s1:#121419;--s2:#1A1D23;--line:#262A32;--ink:#EDEFF2;--mut:#9BA1AB;--lime:#C8F542;--sans:"Geist",ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;--mono:"Geist Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+*{box-sizing:border-box;min-width:0}
+html{background:var(--bg);scroll-padding-top:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 var(--sans);overflow-x:clip;-webkit-font-smoothing:antialiased}
+a{color:inherit}
+a:focus-visible,button:focus-visible{outline:2px solid var(--lime);outline-offset:3px;border-radius:6px}
+.top{position:fixed;top:0;left:0;right:0;z-index:20;display:flex;align-items:center;gap:24px;padding:12px max(4vw,16px);background:rgba(11,12,15,.72);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border-bottom:1px solid rgba(255,255,255,.06)}
+.brand{display:flex;align-items:center;gap:10px;text-decoration:none;font-weight:600;letter-spacing:-.01em;white-space:nowrap}
+.mark{width:30px;height:30px;border:1.5px dashed var(--mut);border-radius:8px;flex:none}
+.chap{display:flex;align-items:center;gap:6px;margin-left:auto}
+.chap a{display:block;width:34px;height:24px;position:relative}
+.chap a::before,.chap a::after{content:"";position:absolute;left:0;top:11px;height:2px;border-radius:2px;background:#2E333C;right:0}
+.chap a::after{right:auto;width:calc(var(--f,0) * 100%);background:var(--lime)}
+.chap a.on::before{background:#454B56}
+.chn{font:500 13px var(--mono);color:var(--mut);min-width:8.5em;margin-right:auto}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 20px;border-radius:999px;background:var(--lime);color:#0B0C0F;font-weight:600;font-size:15px;text-decoration:none;border:0;cursor:pointer;white-space:nowrap}
+.btn:hover{background:#D7FA6E}
+.ch{position:relative}
+.motion .ch{height:var(--len)}
+.pin{position:relative;min-height:max(100svh,640px);overflow:hidden}
+.motion .pin{position:sticky;top:0;height:100svh;min-height:600px}
+.stage{display:grid;grid-template-rows:auto minmax(0,1fr) auto;background:radial-gradient(120% 80% at 70% 60%,#12161B 0%,var(--bg) 70%)}
+.stage::before{content:"";position:absolute;inset:0;z-index:1;pointer-events:none;background:linear-gradient(0deg,var(--bg) 0,rgba(11,12,15,0) 20%),linear-gradient(90deg,var(--bg) 0,rgba(11,12,15,.82) 30%,rgba(11,12,15,0) 54%)}
+#scene,#cov{position:absolute;inset:0;width:100%;height:100%;display:block}
+.hero{position:relative;z-index:3;padding:clamp(88px,13vh,136px) max(5vw,16px) 0;max-width:calc(600px + 10vw)}
+h1{font-size:clamp(38px,5.2vw,72px);line-height:1.02;letter-spacing:-.035em;font-weight:600;margin:0 0 20px;text-wrap:balance}
+h2{font-size:clamp(34px,4.2vw,58px);line-height:1.03;letter-spacing:-.035em;font-weight:600;margin:0;text-wrap:balance}
+.lede{color:var(--lime);font-size:20px;line-height:1.45;margin:0 0 24px;max-width:30em}
+.copy{display:grid;gap:6px;max-width:440px}
+.copy-l{font:500 13px/1 var(--mono);color:var(--mut)}
+.copy-row{display:flex;align-items:center;gap:8px;padding:6px 6px 6px 18px;border:1px solid var(--line);border-radius:999px;background:rgba(18,20,25,.86)}
+.copy-row code{flex:1;font:500 15px/1.4 var(--mono);color:var(--ink);user-select:all;overflow-wrap:anywhere}
+.cbtn{display:none;min-height:40px;padding:0 16px;border-radius:999px;border:1px solid var(--line);background:var(--s2);color:var(--ink);font:500 14px var(--sans);cursor:pointer;white-space:nowrap}
+.cbtn:hover{border-color:var(--mut)}
+.js .cbtn{display:inline-block}
+.copy-s{min-height:1.2em;font-size:13px;color:var(--mut)}
+.sub{display:flex;flex-wrap:wrap;gap:8px 20px;align-items:center;margin:8px 0 0;font-size:15px;color:var(--mut)}
+.lnk{color:var(--lime);font-weight:500;text-underline-offset:4px}
+.note{font-size:13px;color:var(--mut);margin:0}
+.steps{position:relative;z-index:3;display:grid;grid-template-columns:repeat(var(--n,5),minmax(0,1fr));gap:24px;margin:0;padding:0 max(5vw,16px) 28px;list-style:none}
+.steps li{position:relative;padding-top:14px;color:var(--mut);font-size:14px;line-height:1.4;transition:color .3s}
+.steps li::before,.steps li::after{content:"";position:absolute;top:0;left:0;height:2px;background:var(--line);right:0}
+.steps li::after{right:auto;width:calc(var(--f,0) * 100%);background:var(--lime)}
+.steps b{display:block;margin-bottom:4px;font:500 13px/1.3 var(--mono);color:var(--ink)}
+.motion .steps li.on{color:var(--ink)}
+.motion .steps li.on b{color:var(--lime)}
+.still .steps li::after,html:not(.js) .steps li::after{width:100%}
+.still .steps b{color:var(--lime)}
+.tags{position:absolute;inset:0;z-index:2;pointer-events:none}
+.tag{position:absolute;left:0;top:0;display:none;align-items:center;gap:8px;font:500 13px/1 var(--mono);color:var(--ink);white-space:nowrap;padding:6px 10px;border-radius:999px;background:rgba(11,12,15,.78);border:1px solid var(--line);transition:opacity .25s}
+.tag i{width:7px;height:7px;border-radius:50%;background:var(--lime)}
+.tag.src i{background:var(--ink)}
+.js .tag{display:inline-flex}
+.hint{display:none;position:absolute;right:max(5vw,16px);top:clamp(88px,13vh,136px);z-index:3;margin:0;font:500 13px var(--mono);color:var(--mut);transition:opacity .3s}
+.motion .hint{display:block}
+
+.std{display:grid;grid-template-columns:minmax(0,4fr) minmax(0,7fr);grid-template-rows:minmax(0,1fr) auto;column-gap:clamp(28px,5vw,80px);padding:96px max(5vw,16px) 28px;border-top:1px solid var(--line)}
+.std .hd{grid-column:1;grid-row:1;align-self:center;display:grid;gap:22px;position:relative;z-index:3}
+.std .vis{grid-column:2;grid-row:1;position:relative;display:grid;place-items:center;min-height:0;padding:8px 0 20px}
+.std .steps{grid-column:1/-1;grid-row:2;padding:0}
+.std{grid-template-columns:minmax(0,460px) minmax(0,660px);justify-content:center}
+.std h2{font-size:clamp(38px,5.2vw,72px);line-height:1.02}
+.std .hd .note,.std .lim{font-size:20px;line-height:1.45;color:var(--lime)}
+.alt{background:var(--s1)}
+
+.chat{width:min(100%,600px);max-height:100%;background:var(--bg);border:1px solid var(--line);border-radius:24px;padding:22px;overflow:hidden;transform-origin:70% 30%}
+.alt .chat{background:var(--bg)}
+.still .chat{max-height:none}
+.cin{position:relative;display:grid;gap:14px}
+.you{justify-self:end;max-width:88%;margin:0;background:var(--s2);border-radius:18px 18px 6px 18px;padding:12px 16px;font-size:15px}
+.cin>p{margin:0;font-size:15px}
+.job{border-top:1px solid var(--line);padding-top:14px;font-size:15px}
+.job p{margin:0}
+.job .t{font-weight:600}
+.job .co{font-weight:400}
+.meta{color:var(--mut);font-size:14px;margin:2px 0 6px!important}
+.vp{display:inline-flex;gap:6px;align-items:center;margin-top:6px!important;color:var(--lime);font-size:14px;text-decoration:underline;text-underline-offset:3px}
+.tg{display:inline-block;margin-left:8px;font:500 13px/1 var(--mono);font-style:normal;color:#0B0C0F;background:var(--lime);padding:4px 8px;border-radius:999px;vertical-align:2px;text-decoration:none}
+
+.mock{position:relative;width:min(100%,660px);height:min(100%,460px);min-height:300px;background:#0F1115;border:1px solid var(--line);border-radius:18px;overflow:hidden;display:grid;grid-template-rows:36px minmax(0,1fr);font-size:14px}
+.mtop{display:flex;gap:6px;align-items:center;padding:0 14px;border-bottom:1px solid var(--line)}
+.mtop i{width:9px;height:9px;border-radius:50%;background:#2A2E36}
+.mbody{display:grid;grid-template-columns:150px minmax(0,1fr);min-height:0}
+.mside{display:grid;align-content:start;gap:4px;padding:14px 10px;border-right:1px solid var(--line);color:var(--mut)}
+.mside span{padding:7px 10px;border-radius:8px;white-space:nowrap}
+.mside .sb{margin-left:12px}
+.side .mside .hl{background:var(--s2);color:var(--ink)}
+.mmain{position:relative;min-height:0}
+.scr{position:absolute;inset:0;padding:18px 20px;display:grid;align-content:start;gap:12px;opacity:0;transition:opacity .25s}
+.scr.on{opacity:1}
+html:not(.js) .scr[data-s="5"]{opacity:1}
+.mh{font-weight:600;font-size:15px;display:flex;justify-content:space-between;align-items:center;gap:12px}
+.mb{display:inline-flex;align-items:center;padding:7px 12px;border-radius:999px;border:1px solid var(--line);background:var(--s2);color:var(--ink);font-size:14px;font-weight:500;white-space:nowrap}
+.mb.pri{background:var(--ink);color:#0B0C0F;border-color:var(--ink)}
+.mrow{min-height:42px;border-radius:10px;background:#15181D;border:1px solid var(--line);display:flex;align-items:center;padding:0 12px;gap:10px;color:var(--mut)}
+.mrow i{display:block;height:8px;border-radius:4px;background:#232730;width:40%}
+.mrow.new{border-color:var(--lime);color:var(--ink)}
+.mrow .ok{margin-left:auto;font:500 13px var(--mono);color:var(--lime)}
+.menu{position:absolute;background:var(--s2);border:1px solid var(--line);border-radius:12px;padding:6px;display:grid;gap:2px;min-width:210px;opacity:0;transition:opacity .2s}
+.menu span{padding:8px 10px;border-radius:8px;display:flex;align-items:center;gap:10px;white-space:nowrap}
+.menu i.ph{display:block;height:8px;width:120px;border-radius:4px;background:#2A2E36}
+.m1 .menu.a1,.m2 .menu.a2,.m3 .menu.a3{opacity:1}
+.menu.a3{left:214px;bottom:118px;min-width:180px}
+.dlg{width:min(100%,380px);justify-self:center;margin-top:8px;background:var(--s2);border:1px solid var(--line);border-radius:14px;padding:16px;display:grid;gap:12px}
+.fld{display:grid;gap:5px}
+.fld small{color:var(--mut);font-size:13px}
+.inp{min-height:38px;border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:#0F1115;font:500 13px/1.5 var(--mono);overflow-wrap:anywhere;display:flex;align-items:center;gap:8px}
+.inp .ck{margin-left:auto;color:var(--lime)}
+.dr{display:flex;justify-content:flex-end}
+.comp{position:absolute;left:20px;right:20px;bottom:18px;min-height:52px;border:1px solid var(--line);border-radius:14px;background:#15181D;display:flex;align-items:center;gap:10px;padding:0 10px;color:var(--mut)}
+.plus{display:grid;place-items:center;width:32px;height:32px;border-radius:50%;border:1px solid var(--line);color:var(--ink);font-size:18px;line-height:1}
+.tog{display:block;width:36px;height:20px;border-radius:999px;background:#2E333C;position:relative;flex:none;margin-left:auto;transition:background .2s}
+.tog::after{content:"";position:absolute;top:3px;left:3px;width:14px;height:14px;border-radius:50%;background:var(--mut);transition:transform .2s}
+.ton .tog,html:not(.js) .tog{background:var(--lime)}
+.ton .tog::after,html:not(.js) .tog::after{transform:translateX(16px);background:#0B0C0F}
+.tgt{outline:2px solid var(--lime);outline-offset:2px}
+.cur{position:absolute;left:0;top:0;width:24px;height:24px;margin:-12px 0 0 -12px;border-radius:50%;border:2px solid var(--lime);pointer-events:none;display:none;z-index:5;transition:box-shadow .15s}
+.js .cur{display:block}
+.cur.clk{box-shadow:0 0 0 9px rgba(200,245,66,.28)}
+
+.compose{width:min(100%,640px);display:grid;gap:18px}
+.box{background:var(--bg);border:1px solid var(--line);border-radius:22px;padding:22px 22px 14px;display:grid;gap:14px}
+.alt .box{background:var(--bg)}
+.typed{margin:0;font-size:clamp(19px,2vw,24px);line-height:1.5;letter-spacing:-.01em;min-height:6em}
+.typed i{font-style:normal}
+.typed i.off{color:transparent}
+.typed i.cr{box-shadow:2px 0 0 var(--lime)}
+.typed .done{text-decoration:underline 2px var(--lime);text-underline-offset:6px}
+.typed .done.k-opt{text-decoration:underline 2px dashed #5A606B}
+.brow{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.send{display:grid;place-items:center;width:40px;height:40px;border-radius:50%;background:#2E333C;color:var(--mut);transition:background .2s}
+.send.on,html:not(.js) .send{background:var(--lime);color:#0B0C0F}
+.req{display:flex;flex-wrap:wrap;gap:10px;margin:0;padding:0;list-style:none}
+.req li{font:500 13px/1 var(--mono);padding:10px 14px;border-radius:999px;border:1px solid var(--line);color:var(--mut);transition:all .2s}
+.req li.on,html:not(.js) .req li{border-color:var(--lime);color:var(--lime)}
+.req li.opt.on,html:not(.js) .req li.opt{border-color:#5A606B;border-style:dashed;color:var(--ink)}
+
+.pv{width:min(100%,640px);position:relative;display:grid;gap:22px;justify-items:center}
+#dust{position:absolute;inset:-40px;width:calc(100% + 80px);height:calc(100% + 80px);pointer-events:none;z-index:2}
+.prof{position:relative;width:min(100%,420px);border:1.5px solid var(--line);border-radius:20px;padding:20px 22px;background:var(--s1)}
+.alt .prof{background:var(--bg)}
+.prof.gone{border-style:dashed;background:transparent}
+.prof .in{display:grid;gap:10px;opacity:calc(1 - var(--u,0) * 1.4)}
+.prof dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px 16px;margin:0;font-size:15px}
+.prof dt{font:500 13px/1.6 var(--mono);color:var(--mut)}
+.prof dd{margin:0}
+.gl{position:absolute;inset:0;display:grid;place-items:center;font:500 15px var(--mono);color:var(--mut);opacity:0}
+.pvs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:0;padding:0;list-style:none;width:100%}
+.pvs li{border:1px solid var(--line);border-radius:16px;padding:16px;display:grid;gap:10px;align-content:start;font-weight:600;font-size:16px;line-height:1.3;background:var(--bg)}
+.pvs svg{color:var(--lime)}
+
+.lim{margin:0;padding:0;list-style:none;display:grid;gap:10px;color:var(--mut);font-size:17px}
+.lim li{display:flex;gap:12px;align-items:baseline}
+.lim li::before{content:"";flex:none;width:7px;height:7px;border-radius:50%;background:var(--lime);transform:translateY(-2px)}
+.cvis{align-self:stretch;justify-self:stretch}
+@media(max-width:600px){.lg{display:none}}
+
+.end{min-height:100svh;display:grid;grid-template-rows:minmax(0,1fr) auto;border-top:1px solid var(--line);background:radial-gradient(80% 70% at 50% 45%,#151A12 0%,var(--bg) 60%)}
+.endin{align-self:center;padding:120px max(5vw,16px) 64px;display:grid;gap:28px;max-width:1100px}
+.big{font-size:clamp(44px,7.4vw,104px);line-height:.98;letter-spacing:-.045em}
+footer{padding:28px max(5vw,16px) 32px;border-top:1px solid var(--line);display:flex;flex-wrap:wrap;gap:12px 32px;align-items:center;color:var(--mut);font-size:14px}
+footer .brand{color:var(--ink);margin-right:auto}
+footer p{margin:0}
+/* Start: centered */
+.endin{--bf:clamp(44px,7.4vw,104px);justify-self:center;justify-items:center;text-align:center;width:100%}
+.endin .big{font-size:var(--bf);max-width:8.8em}
+.endin .copy{width:min(100%,calc(var(--bf) * 8.8));max-width:none;gap:10px;position:relative}
+.endin{gap:32px}
+.endin .copy-s{position:absolute;top:100%;left:0;right:0;margin-top:6px}
+.endin .copy-l,.endin .copy-s{text-align:center}
+.endin .copy-row{position:relative;min-height:64px;padding:10px 96px}
+.endin .copy-row code{font-size:20px;text-align:center}
+.endin .cbtn{position:absolute;right:10px;top:50%;transform:translateY(-50%);min-height:44px;padding:0 20px;font-size:16px}
+.endin .sub{flex-direction:column;gap:16px;margin-top:0}
+.endin .sub span{font-size:20px;line-height:1.45;color:var(--ink);white-space:nowrap}
+.endin .btn{min-height:52px;padding:0 28px;font-size:18px}
+@media(max-width:600px){
+.endin{gap:24px}
+.endin .copy-row{padding:6px 6px 6px 14px}
+.endin .copy-row code{font-size:16px}
+.endin .cbtn{position:static;transform:none;padding:0 14px}
+.endin .sub span{font-size:17px;white-space:normal}
+}
+@media(max-width:380px){.endin .copy-row code{font-size:15px}}
+
+@media(max-width:899px){
+.chn{display:none}
+.chap{margin-right:auto;gap:4px}
+.chap a{width:18px}
+.stage{grid-template-rows:auto minmax(260px,1fr) auto}
+.stage::before{background:linear-gradient(0deg,var(--bg) 0,rgba(11,12,15,0) 16%),linear-gradient(180deg,var(--bg) 0,rgba(11,12,15,.8) var(--hb,50%),rgba(11,12,15,0) calc(var(--hb,50%) + 8%))}
+.still .stage{grid-template-rows:auto minmax(340px,1fr) auto}
+.steps{grid-template-columns:minmax(0,1fr);gap:14px;padding-bottom:20px}
+.motion .steps li:not(.on){display:none}
+.std{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto;padding-top:80px;row-gap:16px}
+.std .hd{grid-row:1;align-self:start;gap:14px}
+.std .vis{grid-column:1;grid-row:2;padding:0}
+.std .steps{grid-row:3}
+.still .std .vis{min-height:380px}
+.mbody{grid-template-columns:112px minmax(0,1fr)}
+.pvs{grid-template-columns:minmax(0,1fr)}
+.pvs li{grid-template-columns:auto minmax(0,1fr);align-items:center;padding:12px 14px}
+}
+@media(max-width:600px){
+.brand .wd{display:none}
+.top{gap:12px}
+.top .btn{padding:0 16px;font-size:14px}
+.lede{font-size:17px}
+.hero{padding-top:84px}
+.mside{padding:10px 6px}
+.mside span{padding:6px 8px}
+.menu.a3{left:28px;bottom:168px}
+.scr{padding:14px}
+.chat{padding:16px}
+.std .hd .copy-l,.std .hd .note{display:none}
+.std .lim{font-size:17px}
+}
+</style>
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="#story"><span class="mark" title="Logo placeholder" aria-hidden="true"></span><span class="wd">Pick Ma Job</span></a>
+  <nav class="chap" aria-label="Chapters">
+    <a href="#story" data-n="Filter" aria-label="Chapter 1: the filter"></a><a href="#chat" data-n="Your chat" aria-label="Chapter 2: your chat"></a><a href="#add" data-n="Add it" aria-label="Chapter 3: add it to Claude"></a><a href="#ask" data-n="First message" aria-label="Chapter 4: your first message"></a><a href="#private" data-n="Privacy" aria-label="Chapter 5: privacy"></a><a href="#limits" data-n="Limits" aria-label="Chapter 6: limits"></a><a href="#start" data-n="Start" aria-label="Chapter 7: start"></a>
+  </nav>
+  <span class="chn" id="chn" aria-hidden="true">Filter</span>
+  <a class="btn" href="#add">Add to Claude</a>
+</header>
+
+<main>
+<!-- A: filter story -->
+<section class="ch" id="story" style="--len:440vh" aria-labelledby="h1">
+  <div class="pin stage" id="stage">
+    <canvas id="scene" aria-hidden="true"></canvas>
+    <div class="tags" aria-hidden="true">
+      <span class="tag src" data-k="src"><i></i>Public job boards</span>
+      <span class="tag" data-k="g0"><i></i>Languages you speak</span>
+      <span class="tag" data-k="g1"><i></i>Where you may work</span>
+      <span class="tag" data-k="g2"><i></i>Fit 7/10 or more</span>
+      <span class="tag" data-k="out"><i></i>Your chat</span>
+    </div>
+    <div class="hero" id="hero">
+      <h1 id="h1">Only the jobs you'd actually take.</h1>
+      <p class="lede">Add Pick Ma Job to Claude as a connector. Claude searches jobs written in languages you speak, in countries where you may work, scores each one out of 10 and shows only those at 7 or above.</p>
+      <div class="copy" data-copy>
+        <span class="copy-l" id="url-l">Connector URL</span>
+        <div class="copy-row"><code id="url" aria-labelledby="url-l">https://pickmajob.cc/mcp</code><button type="button" class="cbtn" data-target="url">Copy</button></div>
+        <span class="copy-s" role="status" aria-live="polite"></span>
+      </div>
+      <p class="sub"><a class="lnk" href="#add">How to add it</a><span>No account. Nothing stored.</span></p>
+    </div>
+    <div aria-hidden="true"></div>
+    <ol class="steps" id="steps">
+      <li><b>Job boards</b>Postings from companies' public job boards.</li>
+      <li><b>Language</b>Dropped if it isn't written in a language you speak.</li>
+      <li><b>Work rights</b>Dropped if you can't work there. Remote only if open to your country.</li>
+      <li><b>Fit</b>Your Claude scores each job out of 10. Below 7 is dropped.</li>
+      <li><b>Your chat</b>Up to 20 jobs, best first. You apply on the employer's site.</li>
+    </ol>
+    <p class="hint" id="hint" aria-hidden="true">Scroll to follow one search ↓</p>
+  </div>
+</section>
+
+<!-- B: your chat -->
+<section class="ch" id="chat" style="--len:300vh" aria-labelledby="b-h">
+  <div class="pin std alt">
+    <div class="hd">
+      <h2 id="b-h">Up to 20 jobs. Best first.</h2>
+      <p class="note">Example reply. The companies are made up.</p>
+    </div>
+    <div class="vis">
+      <div class="chat" id="chatbox" role="figure" aria-label="Example chat reply">
+        <div class="cin" id="chatin">
+          <p class="you a" data-at=".1">Find me jobs. I speak English and German, I can work in Germany and the EU, and I live in Germany. I'm a backend engineer with 5 years of Python.</p>
+          <p class="a" data-at=".2">I found 4 jobs that scored 7/10 or more for you, best first.</p>
+          <div class="job a" data-at=".28"><p class="t">9/10 · Backend Engineer, Payments <span class="co">— Acme Pay</span><em class="tg a" data-at=".36">fit out of 10</em></p><p class="meta">Berlin, DE · Hybrid · Full-time · Posted 2 days ago</p><p>Why: 5 years of Python, and this team builds payment APIs in Python.<em class="tg a" data-at=".42">why it fits</em></p><p class="vp">View posting <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"/></svg><em class="tg a" data-at=".48">employer's own page</em></p></div>
+          <div class="job a" data-at=".56"><p class="t">8/10 · Senior Python Developer <span class="co">— Nordlicht Labs</span></p><p class="meta">Remote, open to Germany · Full-time · Posted 5 days ago</p><p>Why: Python data services, and the team works in English and German.</p><p class="vp">View posting <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"/></svg></p></div>
+          <div class="job a" data-at=".66"><p class="t">8/10 · Platform Engineer <span class="co">— Fernweh Freight</span></p><p class="meta">Hamburg, DE · On-site · Full-time · Posted 1 week ago</p><p>Why: backend work with Python tooling, in a country where you can work.</p><p class="vp">View posting <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"/></svg></p></div>
+          <div class="job a" data-at=".76"><p class="t">7/10 · Backend Developer <span class="co">— Kiezbank</span></p><p class="meta">Munich, DE · Hybrid · Posted 3 days ago</p><p>Why: Python and Go. Go is a stretch; the rest is a close match.</p><p class="vp">View posting <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"/></svg></p></div>
+          <p class="a" data-at=".86">You apply on each employer's own site. Want me to try more job titles?</p>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- C: add it -->
+<section class="ch" id="add" style="--len:560vh" aria-labelledby="c-h">
+  <div class="pin std">
+    <div class="hd">
+      <h2 id="c-h">Add it to Claude once.</h2>
+      <div class="copy" data-copy>
+        <span class="copy-l" id="url2-l">Connector URL</span>
+        <div class="copy-row"><code id="url2" aria-labelledby="url2-l">https://pickmajob.cc/mcp</code><button type="button" class="cbtn" data-target="url2">Copy</button></div>
+        <span class="copy-s" role="status" aria-live="polite"></span>
+      </div>
+      <p class="note">Free plan: one custom connector. <a class="lnk" href="https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp">Claude's help</a></p>
+    </div>
+    <div class="vis">
+      <div class="mock" id="mock" aria-hidden="true">
+        <div class="mtop"><i></i><i></i><i></i></div>
+        <div class="mbody">
+          <div class="mside"><span>New chat</span><span>Chats</span><span class="hl">Customize</span><span class="hl sb" data-t="conn">Connectors</span></div>
+          <div class="mmain">
+            <div class="scr" data-s="0"><div class="mh">Connectors<span class="mb">+ Add</span></div><div class="mrow"><i></i></div><div class="mrow"><i style="width:28%"></i></div></div>
+            <div class="scr" data-s="1"><div class="mh">Connectors<span class="mb" data-t="add">+ Add</span></div><div class="mrow"><i></i></div><div class="mrow"><i style="width:28%"></i></div>
+              <div class="menu a1" style="right:20px;top:60px"><span data-t="custom">Add custom connector</span><span><i class="ph"></i></span></div></div>
+            <div class="scr" data-s="2"><div class="dlg"><div class="mh">Add custom connector</div><div class="fld"><small>URL</small><div class="inp" data-t="url"><span id="urlT">https://pickmajob.cc/mcp</span></div></div><div class="dr"><span class="mb pri" data-t="cont">Continue</span></div></div></div>
+            <div class="scr" data-s="3"><div class="dlg"><div class="mh">Add custom connector</div><div class="fld"><small>Name</small><div class="inp">Pick Ma Job</div></div><div class="fld"><small>Sign-in method</small><div class="inp" data-t="signin">No sign-in<span class="ck">✓</span></div></div></div></div>
+            <div class="scr" data-s="4"><div class="dlg"><div class="mh">Add custom connector</div><div class="fld"><small>Name</small><div class="inp">Pick Ma Job</div></div><div class="fld"><small>Sign-in method</small><div class="inp">No sign-in<span class="ck">✓</span></div></div><div class="dr"><span class="mb pri" data-t="addbtn">Add</span></div></div></div>
+            <div class="scr" data-s="4b"><div class="mh">Connectors<span class="mb">+ Add</span></div><div class="mrow new"><b>Pick Ma Job</b><span class="ok">Added</span></div><div class="mrow"><i></i></div><div class="mrow"><i style="width:28%"></i></div></div>
+            <div class="scr" data-s="5"><div class="mh">New chat</div>
+              <div class="menu a2" style="left:20px;bottom:80px"><span data-t="conns">Connectors ›</span><span><i class="ph"></i></span></div>
+              <div class="menu a3"><span>Pick Ma Job<i class="tog" data-t="tog"></i></span></div>
+              <div class="comp"><span class="plus" data-t="plus">+</span>Find me jobs…</div></div>
+          </div>
+        </div>
+        <span class="cur" id="cur"></span>
+      </div>
+    </div>
+    <ol class="steps" id="csteps" style="--n:6">
+      <li><b>Step 1</b>Customize → Connectors</li>
+      <li><b>Step 2</b>+ Add → Add custom connector</li>
+      <li><b>Step 3</b>Paste the URL → Continue</li>
+      <li><b>Step 4</b>Sign-in method: No sign-in</li>
+      <li><b>Step 5</b>Click Add</li>
+      <li><b>Step 6</b>In a chat: + → Connectors → turn on Pick Ma Job</li>
+    </ol>
+  </div>
+</section>
+
+<!-- D: first message -->
+<section class="ch" id="ask" style="--len:300vh" aria-labelledby="d-h">
+  <div class="pin std alt">
+    <div class="hd">
+      <h2 id="d-h">Tell Claude three things.</h2>
+      <p class="note">Then add your role and experience for sharper scores.</p>
+    </div>
+    <div class="vis">
+      <div class="compose" data-copy>
+        <div class="box">
+          <p class="typed" id="typed">Find me jobs. I speak English and German, I can work in Germany and the EU, and I live in Germany. I'm a backend engineer with 5 years of Python.</p>
+          <div class="brow"><button type="button" class="cbtn" data-text="Find me jobs. I speak English and German, I can work in Germany and the EU, and I live in Germany. I'm a backend engineer with 5 years of Python.">Copy message</button><span class="copy-s" role="status" aria-live="polite"></span><span class="send" id="send" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M12 19V5M5 12l7-7 7 7"/></svg></span></div>
+        </div>
+        <ul class="req" id="req" aria-label="What your message needs">
+          <li data-k="lang">Languages you speak</li><li data-k="work">Countries where you may work</li><li data-k="live">Country you live in</li><li data-k="opt" class="opt">Optional: role and experience</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- E: privacy -->
+<section class="ch" id="private" style="--len:300vh" aria-labelledby="e-h">
+  <div class="pin std">
+    <div class="hd">
+      <h2 id="e-h">Used for one search. Then gone.</h2>
+    </div>
+    <div class="vis">
+      <div class="pv">
+        <canvas id="dust" aria-hidden="true"></canvas>
+        <div class="prof" id="prof">
+          <div class="in">
+            <span class="note">What you told Claude</span>
+            <dl><dt>Speaks</dt><dd>English, German</dd><dt>May work in</dt><dd>Germany, EU</dd><dt>Lives in</dt><dd>Germany</dd><dt>Role</dt><dd>Backend engineer, 5 years of Python</dd></dl>
+          </div>
+          <span class="gl" id="gl" aria-hidden="true">Nothing kept</span>
+        </div>
+        <ul class="pvs" id="pvs">
+          <li><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6M3 3l18 18"/></svg>No account</li>
+          <li><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M3 3l18 18"/></svg>Nothing stored</li>
+          <li><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>You apply on the employer's site</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- F: limits -->
+<section class="ch" id="limits" style="--len:240vh" aria-labelledby="f-h">
+  <div class="pin std alt">
+    <div class="hd">
+      <h2 id="f-h">What it covers today.</h2>
+      <ul class="lim"><li>Companies' public job boards only.</li><li>Mostly tech and startup companies.</li><li>More sources are coming.</li></ul>
+    </div>
+    <div class="vis cvis">
+      <canvas id="cov" aria-hidden="true"></canvas>
+      <div class="tags" aria-hidden="true">
+        <span class="tag" data-f="t"><i></i>Tech and startups</span>
+        <span class="tag src" data-f="o"><i></i><span>Other sectors<span class="lg">: more coming</span></span></span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- G: start -->
+<section class="end" id="start" aria-labelledby="g-h">
+  <div class="endin">
+    <h2 id="g-h" class="big">Only the jobs you'd actually take.</h2>
+    <div class="copy" data-copy>
+      <span class="copy-l" id="url3-l">Connector URL</span>
+      <div class="copy-row"><code id="url3" aria-labelledby="url3-l">https://pickmajob.cc/mcp</code><button type="button" class="cbtn" data-target="url3">Copy</button></div>
+      <span class="copy-s" role="status" aria-live="polite"></span>
+    </div>
+    <p class="sub"><a class="btn" href="#add">See the six steps</a><span>No account. Nothing stored. Free while it's a prototype.</span></p>
+  </div>
+  <footer>
+    <a class="brand" href="#story"><span class="mark" title="Logo placeholder" aria-hidden="true"></span>Pick Ma Job</a>
+    <p>Location data from <a href="https://www.geonames.org/">GeoNames</a>, <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a></p>
+    <p>Version 2.0.0</p>
+    <p>Design prototype</p>
+  </footer>
+</section>
+</main>
+
+<script>
+{
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const root=document.documentElement;
+root.classList.add('js');
+const motion=!matchMedia('(prefers-reduced-motion: reduce)').matches;
+root.classList.add(motion?'motion':'still');
+const cl=(v,a=0,b=1)=>v<a?a:v>b?b:v;
+const sm=(a,b,v)=>{const t=cl((v-a)/(b-a));return t*t*(3-2*t)};
+const lerp=(a,b,t)=>a+(b-a)*t;
+const io=t=>t<.5?2*t*t:1-((-2*t+2)**2)/2;
+const esc=s=>s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
+
+for(const b of $$('.cbtn')){
+  const label=b.textContent;
+  b.addEventListener('click',async()=>{
+    const el=b.dataset.target?document.getElementById(b.dataset.target):null,txt=el?el.textContent.trim():b.dataset.text,st=b.closest('[data-copy]').querySelector('.copy-s');
+    try{await navigator.clipboard.writeText(txt);b.textContent='Copied';st.textContent='Copied to your clipboard.'}
+    catch(e){if(el){const r=document.createRange();r.selectNodeContents(el);const s=getSelection();s.removeAllRanges();s.addRange(r)}st.textContent="Couldn't copy. Select the text and press Ctrl+C or ⌘C."}
+    setTimeout(()=>{b.textContent=label},2000);
+  });
+}
+
+function sprite(r,g,b){
+  const c=document.createElement('canvas');c.width=c.height=64;const x=c.getContext('2d');
+  const gr=x.createRadialGradient(32,32,0,32,32,32);
+  gr.addColorStop(0,`rgba(${r},${g},${b},1)`);gr.addColorStop(.16,`rgba(${r},${g},${b},.9)`);gr.addColorStop(.42,`rgba(${r},${g},${b},.16)`);gr.addColorStop(1,`rgba(${r},${g},${b},0)`);
+  x.fillStyle=gr;x.fillRect(0,0,64,64);return c;
+}
+const SW=sprite(233,237,242),SL=sprite(200,245,66);
+function cam(tx,ty,tz,az,el,dist,foc,cx,cy){
+  const ex=tx-dist*Math.cos(el)*Math.cos(az),ey=ty+dist*Math.sin(el),ez=tz+dist*Math.cos(el)*Math.sin(az);
+  let fx=tx-ex,fy=ty-ey,fz=tz-ez;const fl=Math.hypot(fx,fy,fz);fx/=fl;fy/=fl;fz/=fl;
+  let rx=-fz,rz=fx;const rl=Math.hypot(rx,rz);rx/=rl;rz/=rl;
+  return{ex,ey,ez,fx,fy,fz,rx,rz,ux:-rz*fy,uy:rz*fx-rx*fz,uz:rx*fy,foc,cx,cy};
+}
+function P(c,x,y,z){
+  const dx=x-c.ex,dy=y-c.ey,dz=z-c.ez,d=dx*c.fx+dy*c.fy+dz*c.fz;
+  if(d<2)return null;const k=c.foc/d;
+  return[c.cx+(dx*c.rx+dz*c.rz)*k,c.cy-(dx*c.ux+dy*c.uy+dz*c.uz)*k,k];
+}
+function quad(x,c,v4){
+  const q=v4.map(v=>P(c,v[0],v[1],v[2]));if(q.some(v=>!v))return false;
+  x.beginPath();x.moveTo(q[0][0],q[0][1]);for(let i=1;i<4;i++)x.lineTo(q[i][0],q[i][1]);x.closePath();return true;
+}
+function floor(x,c,x0,x1,z0,z1,step){
+  x.lineWidth=1;x.strokeStyle='rgba(160,172,190,.10)';x.beginPath();
+  const seg=(a1,b1,a2,b2)=>{const a=P(c,a1,0,b1),b=P(c,a2,0,b2);if(a&&b){x.moveTo(a[0],a[1]);x.lineTo(b[0],b[1])}};
+  for(let z=z0;z<=z1;z+=step)seg(x0,z,x1,z);
+  for(let xx=x0;xx<=x1;xx+=step)seg(xx,z0,xx,z1);
+  x.stroke();
+}
+function placeTag(t,s,o,W,box,minY,maxY){
+  if(!s){t.style.opacity=0;return}
+  const tw=t.offsetWidth,th=t.offsetHeight,x=s[0]-12,y=s[1]-th;
+  if(x<8||x+tw>W-8||y<minY||y+th>maxY)o=0;
+  if(box&&x<box.r&&x+tw>box.l&&y<box.b&&y+th>box.t)o=0;
+  t.style.transform=`translate(${x.toFixed(1)}px,${y.toFixed(1)}px)`;t.style.opacity=o.toFixed(2);
+}
+
+/* A: filter story */
+const cv=$('#scene'),ctx=cv.getContext('2d'),stage=$('#stage'),hero=$('#hero'),stepsEl=$('#steps'),hint=$('#hint');
+const tags={};for(const t of $$('#stage .tag'))tags[t.dataset.k]=t;
+const steps=$$('#steps li');
+const G=[-16,-2,12],PX=30,PY=6.2,PW=14,PH=11.4,AZ1=38*Math.PI/180,RX=Math.sin(AZ1),RZ=Math.cos(AZ1);
+const SR=[[-1,8],[8,24],[24,42],[42,70],[70,96]];
+let W=0,H=0,dpr=1,ph=false,pts=[],lay={cx:0,cy:0,foc:1,box:null,stepsTop:0};
+function build(){
+  let s=20261210;const rnd=()=>(s=s*16807%2147483647)/2147483647;
+  const lanes=ph?8:12,slots=ph?14:22,lv=ph?5:6;
+  pts=[];
+  for(let l=0;l<lanes;l++)for(let k=0;k<slots;k++)for(let v=0;v<lv;v++){
+    const r=rnd();
+    pts.push({x:-62+k*34/slots+(rnd()-.5)*.7,y:.5+v*.95+(rnd()-.5)*.3,z:(l-(lanes-1)/2)*(21/lanes)+(rnd()-.5)*.5,f:r<.5?0:r<.75?1:2,a:rnd(),b:rnd()});
+  }
+  const cand=pts.filter(p=>p.f===2&&p.x>-52).sort((a,b)=>a.a-b.a).slice(0,10);
+  cand.sort((a,b)=>b.x-a.x).forEach((p,i)=>{p.f=3;p.slot=i});
+}
+function rA(p){
+  const t=sm(.03,.95,p);
+  const c=cam(lerp(ph?-44:-42,ph?20:16,t),3,0,(50-12*t)*Math.PI/180,(ph?34:30)*Math.PI/180,ph?lerp(112,96,t):lerp(100,84,t),lay.foc,lay.cx,lay.cy);
+  const D=100*sm(.06,.9,p);
+  ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,W,H);
+  ctx.globalCompositeOperation='source-over';ctx.globalAlpha=1;
+  floor(ctx,c,-84,52,-16,16,4);
+  const acts=[0,0,0],live=[],drop=[],won=[];
+  for(const q of pts){
+    const xf=q.x+D;
+    if(q.f<3){
+      const gx=G[q.f]-.4,dh=gx-q.x;
+      if(D<dh){live.push([xf,q.y,q.z]);continue}
+      if(D-dh<5)acts[q.f]++;
+      const u=io(cl((D-dh)/7));
+      drop.push([gx-(.3+q.a*4.5)*u,lerp(q.y,.1,u),q.z+(q.b-.5)*2.6*u,u]);
+    }else{
+      if(xf<G[2]+.4){live.push([xf,q.y,q.z]);continue}
+      const u=io(cl((xf-G[2])/18)),j=q.slot;
+      const ly=PY+PH/2-2.5-j*.86,lx=PX-RX*(PW/2-.9),lz=-RZ*(PW/2-.9);
+      won.push([lerp(G[2]+.4,lx,u),lerp(q.y,ly,u),lerp(q.z,lz,u),cl((xf-G[2]-18)/9)]);
+    }
+  }
+  for(const d of drop){
+    const s=P(c,d[0],d[1],d[2]);if(!s)continue;
+    if(d[3]<1){ctx.globalAlpha=(1-d[3])*.8;const z=Math.max(3,.8*s[2]);ctx.drawImage(SW,s[0]-z/2,s[1]-z/2,z,z)}
+    ctx.globalAlpha=.34*d[3];ctx.fillStyle='#7E8794';const r=Math.max(1,.26*s[2]);ctx.fillRect(s[0]-r/2,s[1]-r/2,r,r);
+  }
+  ctx.globalAlpha=1;
+  for(let g=0;g<3;g++){
+    const a=cl(acts[g]/(ph?5:14)),x=G[g];
+    if(!quad(ctx,c,[[x,0,-12.5],[x,0,12.5],[x,7.4,12.5],[x,7.4,-12.5]]))continue;
+    ctx.fillStyle=`rgba(200,245,66,${.025+.08*a})`;ctx.fill();
+    ctx.lineWidth=1.25+a;ctx.strokeStyle=`rgba(200,245,66,${.3+.6*a})`;ctx.stroke();
+    ctx.lineWidth=1;ctx.strokeStyle='rgba(200,245,66,.14)';ctx.beginPath();
+    for(const yy of[2.5,5]){const m=P(c,x,yy,-12.5),n=P(c,x,yy,12.5);if(m&&n){ctx.moveTo(m[0],m[1]);ctx.lineTo(n[0],n[1])}}
+    ctx.stroke();
+  }
+  ctx.globalCompositeOperation='lighter';
+  for(const v of live){
+    const s=P(c,v[0],v[1],v[2]);if(!s)continue;
+    const lime=v[0]>G[2]-.4,z=Math.max(3,(lime?1.3:.85)*s[2]);
+    ctx.globalAlpha=.9;ctx.drawImage(lime?SL:SW,s[0]-z/2,s[1]-z/2,z,z);
+  }
+  ctx.globalAlpha=1;ctx.globalCompositeOperation='source-over';
+  const pa=sm(46,66,D),L=[PX-RX*PW/2,-RZ*PW/2];
+  if(pa>0){
+    ctx.globalAlpha=pa;
+    if(quad(ctx,c,[[L[0],PY-PH/2,L[1]],[L[0]+RX*PW,PY-PH/2,L[1]+RZ*PW],[L[0]+RX*PW,PY+PH/2,L[1]+RZ*PW],[L[0],PY+PH/2,L[1]]])){
+      ctx.fillStyle='rgba(18,20,25,.94)';ctx.fill();ctx.lineWidth=1.25;ctx.strokeStyle='rgba(237,239,242,.22)';ctx.stroke();
+    }
+    const my=PY+PH/2-1.1,m0=PW-.9-5.6,m1=PW-.9;
+    if(quad(ctx,c,[[L[0]+RX*m0,my-.32,L[1]+RZ*m0],[L[0]+RX*m1,my-.32,L[1]+RZ*m1],[L[0]+RX*m1,my+.32,L[1]+RZ*m1],[L[0]+RX*m0,my+.32,L[1]+RZ*m0]])){ctx.fillStyle='rgba(237,239,242,.18)';ctx.fill()}
+    ctx.globalAlpha=1;
+  }
+  for(const v of won){
+    if(v[3]<=0)continue;
+    const ly=v[1],bw=(PW-1.8)*v[3],x0=PX-RX*(PW/2-.9),z0=-RZ*(PW/2-.9);
+    if(quad(ctx,c,[[x0,ly-.27,z0],[x0+RX*bw,ly-.27,z0+RZ*bw],[x0+RX*bw,ly+.27,z0+RZ*bw],[x0,ly+.27,z0]])){
+      ctx.fillStyle='rgba(200,245,66,.2)';ctx.fill();ctx.lineWidth=1;ctx.strokeStyle='rgba(200,245,66,.75)';ctx.stroke();
+    }
+  }
+  ctx.globalCompositeOperation='lighter';
+  for(const v of won){const s=P(c,v[0],v[1],v[2]);if(!s)continue;const z=Math.max(5,1.5*s[2]);ctx.drawImage(SL,s[0]-z/2,s[1]-z/2,z,z)}
+  ctx.globalCompositeOperation='source-over';
+  const at={src:[-46,7.4,-11],g0:[G[0],8.6,-12.5],g1:[G[1],8.6,-12.5],g2:[G[2],8.6,-12.5],out:[L[0],PY+PH/2+1.2,L[1]]};
+  const vis={src:1-sm(18,34,D),g0:1,g1:1,g2:1,out:pa};
+  for(const k in tags)placeTag(tags[k],P(c,...at[k]),vis[k],W,lay.box,70,lay.stepsTop-8);
+  if(motion){
+    let on=0;SR.forEach((r,i)=>{if(D>=r[0])on=i});
+    steps.forEach((li,i)=>{li.classList.toggle('on',i===on);li.style.setProperty('--f',cl((D-SR[i][0])/(SR[i][1]-SR[i][0])).toFixed(3))});
+    hint.style.opacity=p>.03?0:1;
+  }
+}
+function mA(){
+  const st=stage.getBoundingClientRect(),sr=stepsEl.getBoundingClientRect();
+  W=st.width;H=st.height;dpr=Math.min(2,window.devicePixelRatio||1);
+  cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr);
+  const nph=W<900;if(nph!==ph||!pts.length){ph=nph;build()}
+  const kids=[...hero.children].map(e=>e.getBoundingClientRect());
+  const hb={l:Math.min(...kids.map(r=>r.left))-st.left-12,t:Math.min(...kids.map(r=>r.top))-st.top-12,r:Math.max(...kids.map(r=>r.right))-st.left+12,b:Math.max(...kids.map(r=>r.bottom))-st.top+12};
+  lay.box=hb;lay.stepsTop=sr.top-st.top;
+  if(ph){const gh=Math.max(240,lay.stepsTop-hb.b);lay.cx=W/2;lay.cy=hb.b+gh*.56;lay.foc=Math.min(W*2.5,gh*3.6);stage.style.setProperty('--hb',Math.round(hb.b-8)+'px')}
+  else{lay.cx=hb.r+(W-hb.r)*.4;lay.cy=Math.max(H*.48,80+(lay.stepsTop-80)*.54);lay.foc=Math.min(W*1.02,H*1.75)}
+}
+
+/* B: chat */
+const chatbox=$('#chatbox'),chatin=$('#chatin'),bItems=$$('#chatin .a');
+function rB(p){
+  const z=io(cl(p/.14));
+  if(motion){chatbox.style.transform=`translateY(${((1-z)*50).toFixed(1)}px) scale(${lerp(.55,1,z).toFixed(3)})`;chatbox.style.opacity=lerp(.15,1,z).toFixed(3)}
+  let last=null;
+  for(const el of bItems){
+    const o=cl((p-(+el.dataset.at))/.05);
+    el.style.opacity=o.toFixed(3);el.style.transform=o<1?`translateY(${((1-o)*10).toFixed(1)}px)`:'';
+    if(o>0&&el.parentElement===chatin)last=el;
+  }
+  if(motion){
+    const cs=getComputedStyle(chatbox),vis=chatbox.clientHeight-parseFloat(cs.paddingTop)-parseFloat(cs.paddingBottom);
+    const bottom=last?last.offsetTop+last.offsetHeight:0;
+    chatin.style.transform=`translateY(${-Math.max(0,bottom-vis).toFixed(1)}px)`;
+  }
+}
+
+/* C: setup */
+const mock=$('#mock'),cur=$('#cur'),cSteps=$$('#csteps li'),scrs=$$('#mock .scr'),urlT=$('#urlT'),URL='https://pickmajob.cc/mcp';
+const tEls=$$('#mock [data-t]');
+const plan=[{s:'0',w:[['conn',0]]},{s:'1',w:[['add',0],['custom',.45]]},{s:'2',w:[['url',0],['cont',.62]]},{s:'3',w:[['signin',0]]},{s:'4',w:[['addbtn',0]]},{s:'5',w:[['plus',0],['conns',.32],['tog',.62]]}];
+let tpos={},mW=0,mH=0;
+function mC(){
+  const m=mock.getBoundingClientRect();mW=m.width;mH=m.height;tpos={};
+  for(const el of tEls){const r=el.getBoundingClientRect();tpos[el.dataset.t]=[r.left-m.left+r.width/2,r.top-m.top+r.height/2]}
+}
+function rC(p){
+  const f=Math.min(p*6,6-1e-6),i=Math.floor(f),sub=f-i,pl=plan[i];
+  const sc=i===4&&sub>.6?'4b':pl.s;
+  for(const e of scrs)e.classList.toggle('on',e.dataset.s===sc);
+  mock.classList.toggle('side',i>0||sub>.3);
+  mock.classList.toggle('m1',i===1&&sub>.3);
+  mock.classList.toggle('m2',i===5&&sub>.22);
+  mock.classList.toggle('m3',i===5&&sub>.5);
+  mock.classList.toggle('ton',i===5&&sub>.8);
+  urlT.textContent=URL.slice(0,i>2?URL.length:i<2?0:Math.round(cl((sub-.12)/.4)*URL.length));
+  const w=pl.w;let j=0;w.forEach((q,n)=>{if(sub>=q[1])j=n});
+  const to=tpos[w[j][0]],prev=j>0?tpos[w[j-1][0]]:i>0?tpos[plan[i-1].w[plan[i-1].w.length-1][0]]:[mW*.75,mH*.85];
+  const lt=cl((sub-w[j][1])/.18),e=io(lt);
+  if(to&&prev)cur.style.transform=`translate(${lerp(prev[0],to[0],e).toFixed(1)}px,${lerp(prev[1],to[1],e).toFixed(1)}px)`;
+  const after=sub-w[j][1];cur.classList.toggle('clk',after>.2&&after<.34);
+  for(const el of tEls)el.classList.toggle('tgt',el.dataset.t===w[j][0]&&lt>=1);
+  if(motion)cSteps.forEach((li,q)=>{li.classList.toggle('on',q===i);li.style.setProperty('--f',q<i?1:q>i?0:sub.toFixed(3))});
+}
+
+/* D: message */
+const segs=[["Find me jobs. ",""],["I speak English and German","lang"],[", ",""],["I can work in Germany and the EU","work"],[", and ",""],["I live in Germany","live"],[". ",""],["I'm a backend engineer with 5 years of Python.","opt"]];
+const typed=$('#typed');
+typed.innerHTML=segs.map(([t,k])=>`<span class="sg${k?' k-'+k:''}">${[...t].map(c=>`<i>${esc(c)}</i>`).join('')}</span>`).join('');
+const chars=$$('#typed i'),sgs=$$('#typed .sg'),reqs=$$('#req li'),send=$('#send');
+function rD(p){
+  const n=Math.round(cl((p-.04)/.62)*chars.length);
+  chars.forEach((c,i)=>{c.classList.toggle('off',i>=n);c.classList.toggle('cr',motion&&i===n-1&&n<chars.length)});
+  let idx=0;
+  for(const s of sgs){const len=s.children.length;s.classList.toggle('done',n>=idx+len&&s.className.includes('k-'));idx+=len}
+  for(const li of reqs){const s=typed.querySelector('.k-'+li.dataset.k);li.classList.toggle('on',!!s&&s.classList.contains('done'))}
+  send.classList.toggle('on',p>.72);
+}
+
+/* E: privacy */
+const prof=$('#prof'),dust=$('#dust'),dctx=dust.getContext('2d'),pvs=$$('#pvs li'),gl=$('#gl');
+let dps=[],dW=0,dH=0;
+function mE(){
+  const r=dust.getBoundingClientRect(),c=prof.getBoundingClientRect();
+  dW=r.width;dH=r.height;const k=Math.min(2,window.devicePixelRatio||1);
+  dust.width=Math.round(dW*k);dust.height=Math.round(dH*k);dctx.setTransform(k,0,0,k,0,0);
+  let s=777;const rnd=()=>(s=s*16807%2147483647)/2147483647;
+  dps=[];const n=Math.round(c.width*c.height/90);
+  for(let i=0;i<n;i++){const u=rnd(),v=rnd();dps.push({x:c.left-r.left+u*c.width,y:c.top-r.top+v*c.height,d:u,vx:20+rnd()*90,vy:-30-rnd()*110,l:rnd()<.3})}
+}
+function rE(p){
+  const u=cl((p-.2)/.42);
+  prof.style.setProperty('--u',u.toFixed(3));
+  prof.classList.toggle('gone',u>.85);
+  gl.style.opacity=sm(.6,.7,p).toFixed(2);
+  dctx.clearRect(0,0,dW,dH);
+  if(u>0&&u<1){
+    for(const q of dps){
+      const lu=cl(u*1.7-q.d*.7);if(lu<=0||lu>=1)continue;const e=io(lu);
+      dctx.globalAlpha=(1-lu)*.85;dctx.fillStyle=q.l?'#C8F542':'#EDEFF2';
+      dctx.fillRect(q.x+q.vx*e,q.y+q.vy*e,2,2);
+    }
+    dctx.globalAlpha=1;
+  }
+  pvs.forEach((li,i)=>{const o=cl((p-.62-i*.08)/.06);li.style.opacity=o.toFixed(3);li.style.transform=o<1?`translateY(${((1-o)*12).toFixed(1)}px)`:''});
+}
+
+/* F: coverage */
+const cov=$('#cov'),fctx=cov.getContext('2d'),ftags=$$('#limits .tag');
+let FW=0,FH=0,fk=1,fpts=[],fbox={};
+(function(){
+  let s=4242;const rnd=()=>(s=s*16807%2147483647)/2147483647;
+  for(let a=0;a<9;a++)for(let b=0;b<9;b++)for(let c=0;c<6;c++)fpts.push({x:-16+a*1.4+(rnd()-.5)*.4,y:.5+c*.9,z:-5.6+b*1.4+(rnd()-.5)*.4,t:1});
+  for(let i=0;i<70;i++)fpts.push({x:4+rnd()*15,y:.4+rnd()*2.6,z:-7+rnd()*14,t:0});
+})();
+function mF(){
+  const r=cov.getBoundingClientRect();FW=r.width;FH=r.height;fk=Math.min(2,window.devicePixelRatio||1);
+  cov.width=Math.round(FW*fk);cov.height=Math.round(FH*fk);
+}
+function rF(p){
+  if(!FW)return;
+  const nar=FW<600,c=cam(nar?3:1.5,2,0,(58-18*p)*Math.PI/180,30*Math.PI/180,64,nar?Math.min(FW*2.1,FH*2.2):Math.min(FW*1.25,FH*1.9),FW/2,FH*(nar?.56:.6));
+  fctx.setTransform(fk,0,0,fk,0,0);fctx.clearRect(0,0,FW,FH);
+  floor(fctx,c,-28,28,-12,12,4);
+  const g=io(cl(p/.38)),bx=sm(.35,.55,p);
+  if(bx>0){
+    fctx.globalAlpha=bx;fctx.setLineDash([5,5]);fctx.lineWidth=1.25;fctx.strokeStyle='rgba(200,245,66,.6)';
+    const B=[3,20,-8.5,8.5,6.5];
+    const e=[[[B[0],0,B[2]],[B[1],0,B[2]]],[[B[1],0,B[2]],[B[1],0,B[3]]],[[B[1],0,B[3]],[B[0],0,B[3]]],[[B[0],0,B[3]],[B[0],0,B[2]]],[[B[0],B[4],B[2]],[B[1],B[4],B[2]]],[[B[1],B[4],B[2]],[B[1],B[4],B[3]]],[[B[1],B[4],B[3]],[B[0],B[4],B[3]]],[[B[0],B[4],B[3]],[B[0],B[4],B[2]]],[[B[0],0,B[2]],[B[0],B[4],B[2]]],[[B[1],0,B[2]],[B[1],B[4],B[2]]],[[B[1],0,B[3]],[B[1],B[4],B[3]]],[[B[0],0,B[3]],[B[0],B[4],B[3]]]];
+    fctx.beginPath();for(const [a,b] of e){const m=P(c,...a),n=P(c,...b);if(m&&n){fctx.moveTo(m[0],m[1]);fctx.lineTo(n[0],n[1])}}fctx.stroke();
+    fctx.setLineDash([]);fctx.globalAlpha=1;
+  }
+  fctx.globalCompositeOperation='lighter';
+  for(const q of fpts){
+    const s=P(c,q.x,q.y*g,q.z);if(!s)continue;const z=Math.max(3,(q.t?.85:1.1)*s[2]);
+    fctx.globalAlpha=q.t?.9*g:.4*g;fctx.drawImage(SW,s[0]-z/2,s[1]-z/2,z,z);
+  }
+  fctx.globalAlpha=1;fctx.globalCompositeOperation='source-over';
+  placeTag(ftags[0],P(c,-10.4,6.6,-6),sm(.25,.4,p),FW,null,0,FH);
+  placeTag(ftags[1],P(c,3,7.4,-8.5),sm(.45,.6,p),FW,null,0,FH);
+}
+
+/* scroll engine */
+const chs=$$('.ch'),R=[rA,rB,rC,rD,rE,rF],ST=chs.map(()=>({t:motion?0:1,c:-1}));
+const navA=$$('.chap a'),chn=$('#chn'),secs=[...chs,$('#start')];
+let raf=0;
+function progOf(el){const r=el.getBoundingClientRect(),span=r.height-innerHeight;return span>0?cl(-r.top/span):(r.top<innerHeight*.5?1:0)}
+function nav(){
+  let a=0;secs.forEach((s,i)=>{if(s.getBoundingClientRect().top<=innerHeight*.5)a=i});
+  navA.forEach((el,i)=>{el.classList.toggle('on',i===a);el.style.setProperty('--f',i<a?1:i>a?0:i<chs.length?(motion?ST[i].t:1):1)});
+  if(navA[a])chn.textContent=navA[a].dataset.n;
+}
+function tick(){
+  raf=0;let mv=false;
+  chs.forEach((el,i)=>{
+    const s=ST[i],o=s.c;
+    s.c=s.c<0?s.t:s.c+(s.t-s.c)*.14;if(Math.abs(s.t-s.c)<.0004)s.c=s.t;
+    if(s.c!==o)R[i](s.c);if(s.c!==s.t)mv=true;
+  });
+  nav();if(mv)raf=requestAnimationFrame(tick);
+}
+function onScroll(){if(motion)chs.forEach((el,i)=>{ST[i].t=progOf(el)});if(!raf)raf=requestAnimationFrame(tick)}
+function measure(){
+  mA();mC();mE();mF();
+  chs.forEach((el,i)=>{const s=ST[i];R[i](s.c<0?s.t:s.c)});nav();
+}
+addEventListener('scroll',onScroll,{passive:true});
+addEventListener('resize',measure);
+if(document.fonts&&document.fonts.ready)document.fonts.ready.then(measure);
+onScroll();ST.forEach(s=>{s.c=s.t});measure();
+}
+</script>
+</body>
+</html>
