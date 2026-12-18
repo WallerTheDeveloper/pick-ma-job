@@ -43,6 +43,8 @@ def test_repo_roster_has_the_agreed_team() -> None:
     # Opus for the developers, the architect and the toolsmith, Sonnet for the rest (thread decisions, 2026-12-17).
     assert {a.name for a in agents if a.model == "opus"} == {"winston", "amelia-1", "amelia-2", "smithy"}
     assert {a.name for a in agents if a.model == "sonnet"} == {"lead", "mary", "john", "sally", "sofia", "murat"}
+    # Only the designer works in Figma (D-147).
+    assert [a.name for a in agents if a.figma] == ["sally"]
 
 
 @pytest.mark.parametrize("model", ["sonnet", "opus", "claude-sonnet-5-5", "claude-opus-5-5[1m]"])
@@ -64,6 +66,14 @@ def test_notion_flag_defaults_to_false_and_must_be_a_boolean(tmp_path: Path) -> 
     assert roster.load_roster(write(tmp_path, entry + "notion = true\n"))[0].notion is True
     with pytest.raises(roster.RosterError, match="'notion' must be true or false"):
         roster.load_roster(write(tmp_path, entry + 'notion = "yes"\n'))
+
+
+def test_figma_flag_defaults_to_false_and_must_be_a_boolean(tmp_path: Path) -> None:
+    entry = '[[agent]]\nname = "a"\ndisplay = "A"\nskill = "bmad"\nrole = "r"\n'
+    assert roster.load_roster(write(tmp_path, entry))[0].figma is False
+    assert roster.load_roster(write(tmp_path, entry + "figma = true\n"))[0].figma is True
+    with pytest.raises(roster.RosterError, match="'figma' must be true or false"):
+        roster.load_roster(write(tmp_path, entry + "figma = 1\n"))
 
 
 def test_duplicate_names_are_refused(tmp_path: Path) -> None:
@@ -142,6 +152,18 @@ def test_render_gives_other_agents_the_readonly_rules(capsys: pytest.CaptureFixt
     assert "{{" not in text
     assert "You have no GitHub access" in text
     assert "pmj-ticket-workflow" not in text
+    assert "## Figma" not in text
+
+
+def test_render_adds_the_figma_rules_for_figma_agents(capsys: pytest.CaptureFixture[str]) -> None:
+    text = render_cli("sally", capsys)
+    assert "{{" not in text
+    assert "You have no GitHub access" in text
+    # After her role rules: the one file she may work in, edits once agreed, and scarce reads.
+    assert text.index("## Your rules") < text.index("## Figma")
+    assert "`wLBrzLE4RAuWs35l4D788a`" in text
+    assert "without asking again (D-148)" in text
+    assert "20 read calls a month" in text
 
 
 def test_render_refuses_a_non_numeric_chat_id() -> None:
@@ -181,9 +203,10 @@ def test_list_output_is_tab_separated(capsys: pytest.CaptureFixture[str]) -> Non
     lines = capsys.readouterr().out.splitlines()
     assert len(lines) == 10
     assert lines[0].split("\t")[:3] == ["lead", "Lead", "bmad"]
-    assert lines[0].split("\t")[4:] == ["no", "no", "8801", "sonnet"]
+    assert lines[0].split("\t")[4:] == ["no", "no", "8801", "sonnet", "no"]
     assert [line.split("\t")[4] for line in lines].count("yes") == 9
     assert [line.split("\t")[0] for line in lines if line.split("\t")[5] == "yes"] == ["sofia", "amelia-1", "amelia-2"]
+    assert [line.split("\t")[0] for line in lines if line.split("\t")[8] == "yes"] == ["sally"]
 
 
 def test_dispatcher_port(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -289,10 +312,10 @@ def test_settings_files_are_valid_json_with_known_keys() -> None:
         "syncClaudeAiPlugins", "syncClaudeAiSkills",
         "awaySummaryEnabled", "promptSuggestionEnabled", "idleCompaction",
     }
-    for name in ("agent-settings.json", "role-readonly.json", "role-workflow.json"):
+    extra_keys = {"agent-settings.json": session_keys, "figma.json": {"enabledPlugins"}}
+    for name in ("agent-settings.json", "role-readonly.json", "role-workflow.json", "figma.json"):
         data = json.loads((CLAUDE_DIR / name).read_text(encoding="utf-8"))
-        expected = {"permissions"} | (session_keys if name == "agent-settings.json" else set())
-        assert set(data) == expected
+        assert set(data) == {"permissions"} | extra_keys.get(name, set())
         assert set(data["permissions"]) <= {"defaultMode", "allow", "deny"}
 
 
@@ -314,6 +337,36 @@ def test_agent_sessions_load_only_the_launchers_plugin_and_servers() -> None:
         assert settings["enableArtifact"] is False
         assert settings["syncClaudeAiPlugins"] is False
         assert settings["syncClaudeAiSkills"] is False
+    # Figma's plugin loads only for agents with figma = true.
+    figma = re.search(r'^FIGMA_PLUGIN="([^"]+)"$', launcher, re.MULTILINE)
+    assert figma is not None
+    sally = roster.find_agent(roster.load_roster(ROSTER_FILE), "sally")
+    settings = roster.merged_settings(CLAUDE_DIR, sally, "/home/pmj/pmj/agents/sally", "/home/pmj/pmj/slots/sally")
+    assert settings["enabledPlugins"] == {plugin.group(1): True, figma.group(1): True}
+
+
+def test_figma_agents_edit_without_prompts_but_spend_no_credits() -> None:
+    perms = settings_for("sally")
+    figma = "mcp__plugin_figma_figma__"
+    # Reads and edits run without a prompt once the human agreed in Telegram (D-148).
+    for tool in ("get_metadata", "get_screenshot", "use_figma", "save_file_version"):
+        assert figma + tool in perms["allow"]
+    # No wildcard: a tool Figma adds later asks the human first.
+    assert not [rule for rule in perms["allow"] if rule.startswith(figma) and "*" in rule]
+    # Tools that spend Figma AI credits or Weave credits are denied.
+    for tool in ("generate_image", "generate_vector_illustration", "weave_run_tool", "weave_run_model"):
+        assert figma + tool in perms["deny"]
+    # Sally keeps her read-only role rules.
+    assert "Bash(git push*)" in perms["deny"]
+    assert not [rule for rule in settings_for("john")["allow"] if rule.startswith(figma)]
+
+
+def test_no_agent_may_read_claude_codes_credentials() -> None:
+    # The Figma sign-in is stored there with the Claude login (mcpOAuth in ~/.claude/.credentials.json).
+    for name in ("sally", "amelia-1", "john"):
+        deny = settings_for(name)["deny"]
+        assert "Read(~/.claude/.credentials.json)" in deny
+        assert "Edit(~/.claude/.credentials.json)" in deny
 
 
 def test_background_features_that_spend_tokens_are_off() -> None:

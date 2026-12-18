@@ -69,7 +69,9 @@
       "Bash(gh api * -X*)",
       "Bash(gh api * --method*)",
       "Read(~/.config/pmj-agents/**)",
-      "Edit(~/.config/pmj-agents/**)"
+      "Edit(~/.config/pmj-agents/**)",
+      "Read(~/.claude/.credentials.json)",
+      "Edit(~/.claude/.credentials.json)"
     ]
   }
 }

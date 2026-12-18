@@ -25,6 +25,9 @@
 #   github   optional, default false. true makes the agent a workflow agent: it follows
 #            the pmj-ticket-workflow skill, and may commit, push its own agent/* branch and
 #            open PRs (claude/role-workflow.json). Others get claude/role-readonly.json.
+#   figma    optional, default false. true gives the agent Figma's Claude Code plugin (Figma's
+#            remote MCP server and skills), signed in as the human's Figma account, with the
+#            permissions in claude/figma.json and the rules in prompts/rules-figma.md (D-147 to D-149).
 #
 # [plans] maps each Notion "Plan" to the release branch its PRs target. Agents never
 # open PRs into master; the human creates the release branch and merges it into master.
@@ -68,6 +71,7 @@ model = "sonnet"
 port = 8804
 role = "UX designer: UX and visual design on request."
 notion = true
+figma = true
 
 [[agent]]
 name = "winston"
