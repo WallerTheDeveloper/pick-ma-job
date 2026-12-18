@@ -79,11 +79,18 @@ No secret is stored in the repo.
 15. `launch.sh start`. It starts the dispatcher, if `NOTION_TOKEN` and `GH_TOKEN` are set. Agents start when they are needed (see "Saving Claude usage"): write to any bot and that agent answers in about a minute. `launch.sh start --all` starts every agent at once. `launch.sh status` shows each window and whether its bot and channel are up.
 
 **Autostart after reboot**
-16. In Windows, create a logon task:
+16. In Windows, open PowerShell as yourself (not as administrator) and create a logon task:
+    ```powershell
+    $action   = New-ScheduledTaskAction -Execute 'wsl.exe' -Argument "-d <distro> -u pmj -- bash -lc '~/pmj/repo/ops/agents/launch.sh start --hold'"
+    $trigger  = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
+    $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew
+    Register-ScheduledTask -TaskName 'PMJ agents' -Action $action -Trigger $trigger -Settings $settings -RunLevel Limited
     ```
-    schtasks /create /tn "PMJ agents" /sc onlogon /rl limited /tr "wsl.exe -d <distro> -u pmj -- bash -lc '~/pmj/repo/ops/agents/launch.sh start --hold'"
-    ```
-    `--hold` keeps the `wsl.exe` process running, so WSL doesn't stop the distro once no terminal is open.
+    - `--hold` keeps the `wsl.exe` process running, so WSL doesn't stop the distro once no terminal is open.
+    - The task runs when you log in to Windows, not at power-on. It opens a `wsl.exe` console window: leave it open, because closing it stops the team.
+    - `-ExecutionTimeLimit ([TimeSpan]::Zero)` removes the time limit. A task's default limit is 72 hours ([ExecutionTimeLimit](https://learn.microsoft.com/en-us/windows/win32/taskschd/tasksettings-executiontimelimit)), after which Windows would end `--hold` and WSL would stop the team.
+    - The trigger names only your own login, so no administrator prompt is needed. `schtasks /create /sc onlogon` fires for any user's login and fails with `Access is denied` without one.
+    - Check it with `schtasks /query /tn "PMJ agents" /v /fo list`: Schedule Type `At logon time`, Stop Task If Runs X Hours and X Mins `Disabled`. Remove it with `schtasks /delete /tn "PMJ agents" /f`.
 
 ## Daily use
 
