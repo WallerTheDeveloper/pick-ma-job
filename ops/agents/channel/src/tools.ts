@@ -2,10 +2,13 @@
 //   message_agent  a message to another agent
 //   clear_context  clear this agent's own context once the current turn ends
 //   add_backlog    keep unfinished work as an Agent ticket in Draft
+//   propose_decision  add a decision as Proposed, or an open question as Open, to Notion Decisions
 
 import {
   buildAgentMessage,
   buildBacklog,
+  buildDecision,
+  MAX_DECISION_CHARS,
   dispatcherEndpoint,
   EventError,
   MAX_TITLE_CHARS,
@@ -62,6 +65,28 @@ export const TOOLS = [
       required: ['title', 'text'],
     },
   },
+  {
+    name: 'propose_decision',
+    description:
+      'Record a decision your human made with you, or an open question for them, as a new row in the Notion Decisions database. ' +
+      'A decision is added as Proposed and a question as Open; only your human sets Decided, Rejected or Superseded. ' +
+      'Call it right after your human decides something, before you act on it. Returns the D-number and page URL.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        decision: {
+          type: 'string',
+          description: `The decision or question as one line, at most ${MAX_DECISION_CHARS} characters, for example "The landing page ships without a sign-up form."`,
+        },
+        kind: { type: 'string', enum: ['decision', 'question'], description: 'decision (default) or question' },
+        context: {
+          type: 'string',
+          description: 'Optional: why, what it replaces (D-numbers), and where it came from. Blank lines separate paragraphs.',
+        },
+      },
+      required: ['decision'],
+    },
+  },
 ] as const
 
 function failure(text: string, err: unknown, ctx: ToolContext): ToolResult {
@@ -96,6 +121,14 @@ export async function callTool(name: string, args: unknown, ctx: ToolContext): P
         const backlog = buildBacklog(ctx.agentName, args)
         const url = await postToDispatcher(dispatcherEndpoint(ctx.dispatcherUrl, '/backlog'), ctx.secret, backlog, ctx.fetchImpl)
         return { content: [{ type: 'text', text: `added as a Draft ticket: ${url}` }] }
+      } catch (err) {
+        return failure('not added', err, ctx)
+      }
+    case 'propose_decision':
+      try {
+        const decision = buildDecision(ctx.agentName, args)
+        const created = await postToDispatcher(dispatcherEndpoint(ctx.dispatcherUrl, '/decision'), ctx.secret, decision, ctx.fetchImpl)
+        return { content: [{ type: 'text', text: `added to Decisions: ${created}` }] }
       } catch (err) {
         return failure('not added', err, ctx)
       }

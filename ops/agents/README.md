@@ -2,7 +2,7 @@
 
 Ten BMAD agents run on a Windows PC, inside WSL2. Each agent is its own Claude Code session in a tmux window, works in its own git worktree, and talks to its human through its own Telegram bot in a private chat. The human gives the work and approves anything outside the agents' allow list.
 
-Step 1, in place: the agents chat, read and research. Step 2 adds the ticket workflow, see "Workflow agents" below, and `dispatcher/`, which polls Notion and GitHub and starts the work. The launcher runs the dispatcher and gives every agent the pmj-events channel. The decisions behind it are D-115 to D-138 in the project's `knowledge/01-product-brief.md`.
+Step 1, in place: the agents chat, read and research. Step 2 adds the ticket workflow, see "Workflow agents" below, and `dispatcher/`, which polls Notion and GitHub and starts the work. The launcher runs the dispatcher and gives every agent the pmj-events channel. The decisions behind it are D-115 to D-146 in the Notion database "Decisions" (Project Management → Decisions).
 
 | Agent | BMAD skill | Model | Ask it for |
 |---|---|---|---|
@@ -149,18 +149,18 @@ Agents with `github = true` in `agents.toml` (Sofia and both Amelias) follow `.c
 
 ## Notion
 
-Agents with `notion = true` in `agents.toml` (Sofia and both Amelias) get Notion's MCP server as the tools `mcp__notion__*`. It acts as the internal integration "PMJ agents", never as a person, so the dispatcher can tell agent edits from the human's. `notion-mcp/` pins the server version; `launch.sh setup` installs it, and `notion-mcp/run.sh` starts it with the token read from `~/.config/pmj-agents/.env`, so no Claude Code config file holds the token.
+Agents with `notion = true` in `agents.toml` (every agent but the lead) get Notion's MCP server as the tools `mcp__notion__*`. They read the Decisions database and the Knowledge pages with them, so every agent, the project's Claude threads and the human share one copy of each decision and document (D-139, D-144). It acts as the internal integration "PMJ agents", never as a person, so the dispatcher can tell agent edits from the human's. `notion-mcp/` pins the server version; `launch.sh setup` installs it, and `notion-mcp/run.sh` starts it with the token read from `~/.config/pmj-agents/.env`, so no Claude Code config file holds the token.
 
 One-time setup:
 1. At https://www.notion.so/profile/integrations, create an internal integration "PMJ agents" with read, update and insert content, read and insert comments, and user information without email addresses.
-2. On the Project Management page, open `•••` → Connections and add "PMJ agents". Share nothing else with it.
+2. On the Project Management page, open `•••` → Connections and add "PMJ agents". Share nothing else with it. The Tickets and Decisions databases and the Knowledge pages are all under Project Management, so this one connection covers them.
 3. In WSL as `pmj`, store the token at a hidden prompt:
    ```
    (umask 077; read -rsp 'Notion token: ' t; echo; printf 'NOTION_TOKEN=%s\n' "$t" >> ~/.config/pmj-agents/.env); chmod 600 ~/.config/pmj-agents/.env
    ```
-4. `launch.sh setup`, then `launch.sh restart sofia amelia-1 amelia-2`. `launch.sh status` shows `on` in the NOTION column for them.
+4. `launch.sh setup`, then `launch.sh restart`. `launch.sh status` shows `on` in the NOTION column for every agent but the lead.
 
-Reading tickets runs without a prompt. Workflow agents also update tickets and comments without a prompt, as `pmj-ticket-workflow` allows; for any other agent with the Notion tools, every change asks the human first. Deleting blocks, moving pages and changing the database's schema are denied outright in `claude/agent-settings.json`. Sofia's ticket store, which maps BMAD's tickets to the Tickets database, is `_bmad/custom/ticketing-store-config.toml`. Run `launch.sh setup` again after a pull that changes `notion-mcp/`.
+Reading tickets, decisions and pages runs without a prompt. Any agent adds a decision as Proposed, or an open question as Open, with the pmj-events tool `propose_decision`, without a prompt and without Notion write access; only the human sets Decided, Rejected or Superseded, and the dispatcher sets back anyone else's change (D-140). Workflow agents also update tickets and comments without a prompt, as `pmj-ticket-workflow` allows; for any other agent with the Notion tools, every change asks the human first. Deleting blocks, moving pages and changing the database's schema are denied outright in `claude/agent-settings.json`. Sofia's ticket store, which maps BMAD's tickets to the Tickets database, is `_bmad/custom/ticketing-store-config.toml`. Run `launch.sh setup` again after a pull that changes `notion-mcp/`.
 
 ## Cost (ESTIMATE)
 

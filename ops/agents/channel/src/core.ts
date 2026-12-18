@@ -171,6 +171,27 @@ export function buildBacklog(from: string, args: unknown): { from: string; title
   return { from, title, text: input.text }
 }
 
+export const MAX_DECISION_CHARS = 1000
+
+/** Validates propose_decision's arguments. */
+export function buildDecision(
+  from: string,
+  args: unknown,
+): { from: string; kind: 'decision' | 'question'; title: string; text: string } {
+  const input = (typeof args === 'object' && args !== null ? args : {}) as Record<string, unknown>
+  const kind = input.kind ?? 'decision'
+  if (kind !== 'decision' && kind !== 'question') throw new EventError('kind must be decision or question')
+  const title = typeof input.decision === 'string' ? input.decision.trim() : ''
+  if (title === '') throw new EventError('decision is required')
+  if (title.length > MAX_DECISION_CHARS || /[\r\n]/.test(title)) {
+    throw new EventError(`decision must be one line of at most ${MAX_DECISION_CHARS} characters`)
+  }
+  if (input.context !== undefined && typeof input.context !== 'string') throw new EventError('context must be a string')
+  const text = typeof input.context === 'string' ? input.context.trim() : ''
+  if (text.length > MAX_TEXT_CHARS) throw new EventError('context is too long')
+  return { from, kind, title, text }
+}
+
 /** The dispatcher URL must stay on this machine, because the secret goes with every call. */
 export function isLocalUrl(url: string): boolean {
   try {

@@ -84,6 +84,7 @@ async function main(argv: string[]): Promise<void> {
     control && config.humanTelegramId ? new Telegram(config.humanTelegramId, botTokenReader(config.telegramDir)) : undefined
   const dispatcher = new Dispatcher({
     dataSource: config.dataSource,
+    ...(config.decisionsSource ? { decisionsSource: config.decisionsSource } : {}),
     developers: config.developers,
     productOwner: config.productOwner,
     lead: config.lead,
@@ -112,6 +113,7 @@ async function main(argv: string[]): Promise<void> {
       agentMessage: (from, to, text) => dispatcher.agentMessage(from, to, text),
       clearRequest: (agent) => dispatcher.clearRequest(agent),
       addBacklog: (from, title, text) => dispatcher.addBacklog(from, title, text),
+      proposeDecision: (from, kind, title, text) => dispatcher.proposeDecision(from, kind, title, text),
     }),
   })
   log(`pmj-dispatcher on 127.0.0.1:${config.port}, polling every ${config.intervalMs / 1000} s as ${login}`)
