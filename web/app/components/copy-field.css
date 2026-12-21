@@ -1,0 +1,125 @@
+/* Plain CSS, because the unit test loads this file into its page as it is. */
+
+.copy {
+  display: grid;
+  gap: 6px;
+  max-width: 440px;
+}
+
+/* Lets the button and status be items of the parent's own flex row. */
+.copy-bare {
+  display: contents;
+}
+
+.copy-l {
+  font: 500 13px/1 var(--font-mono);
+  color: var(--muted-foreground);
+}
+
+.copy-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 6px 6px 6px 18px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: rgba(18, 20, 25, 0.86);
+}
+
+.copy-row code {
+  flex: 1;
+  min-width: 0;
+  font: 500 15px/1.4 var(--font-mono);
+  color: var(--foreground);
+  -webkit-user-select: all;
+  user-select: all;
+  overflow-wrap: anywhere;
+}
+
+/* The button needs JavaScript. Without it, one click on the value selects all of it. */
+.cbtn {
+  display: none;
+  min-height: 40px;
+  padding: 0 16px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--secondary);
+  color: var(--foreground);
+  font: 500 14px var(--font-sans);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.js .cbtn {
+  display: inline-block;
+}
+
+.cbtn:hover {
+  border-color: var(--muted-foreground);
+}
+
+.copy-s {
+  min-height: 1.2em;
+  font-size: 13px;
+  color: var(--muted-foreground);
+}
+
+/* As wide as the headline above it, whose font size the parent can pass as --bf. */
+.copy-wide {
+  position: relative;
+  gap: 10px;
+  width: min(100%, calc(var(--bf, clamp(44px, 7.4vw, 104px)) * 8.8));
+  max-width: none;
+  text-align: center;
+}
+
+.copy-wide .copy-s {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  margin-top: 6px;
+}
+
+.copy-wide .copy-row {
+  position: relative;
+  min-height: 64px;
+  padding: 10px 96px;
+}
+
+.copy-wide .copy-row code {
+  font-size: 20px;
+}
+
+.copy-wide .cbtn {
+  position: absolute;
+  top: 50%;
+  right: 10px;
+  min-height: 44px;
+  padding: 0 20px;
+  font-size: 16px;
+  transform: translateY(-50%);
+}
+
+@media (max-width: 600px) {
+  .copy-wide .copy-row {
+    padding: 6px 6px 6px 14px;
+  }
+
+  .copy-wide .copy-row code {
+    font-size: 16px;
+  }
+
+  .copy-wide .cbtn {
+    position: static;
+    padding: 0 14px;
+    transform: none;
+  }
+}
+
+@media (max-width: 380px) {
+  .copy-wide .copy-row code {
+    font-size: 15px;
+  }
+}
