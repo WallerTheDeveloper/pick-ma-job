@@ -128,6 +128,7 @@ describe('loadConfig', () => {
     expect(config.repoName).toBe('repo')
     expect(config.repo).toBe('/h/pmj/repo')
     expect(config.slotsDir).toBe('/h/pmj/slots')
+    expect(config.agentsDir).toBe('/h/pmj/agents')
     expect(config.stateFile).toBe('/h/.local/state/pmj-agents/state.json')
     expect(config.intervalMs).toBe(60_000)
     expect(config.manageAgents).toBe(true)

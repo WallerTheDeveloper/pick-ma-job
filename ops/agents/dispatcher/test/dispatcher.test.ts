@@ -44,6 +44,11 @@ class World {
   feedback = new Map<number, Feedback[]>()
   worktrees = new Map<string, string>() // path -> branch
   dirty = new Set<string>()
+  /** Worktrees with an untracked _bmad-output folder. */
+  outputs = new Set<string>()
+  outputFails = new Set<string>()
+  /** Deliveries and _bmad-output deletions, in order. */
+  trail: string[] = []
   delivered: { agent: string; event: AgentEvent }[] = []
   down = new Set<string>()
   logs: string[] = []
@@ -137,6 +142,7 @@ class World {
       lead: 'lead',
       plans: { 'v2.0.0-landing': 'release/v2.0.0' },
       slotsDir: '/slots',
+      agentsDir: '/agents',
       humanGithubLogins: [],
       notion: {
         tickets: async (): Promise<TicketPage[]> => {
@@ -181,14 +187,21 @@ class World {
           this.worktrees.set(path, branch)
         },
         removeWorktree: async (path) => {
-          if (this.dirty.has(path)) throw new Error('contains modified or untracked files')
+          if (this.dirty.has(path) || this.outputs.has(path)) throw new Error('contains modified or untracked files')
           this.worktrees.delete(path)
+        },
+        cleanOutput: async (worktree) => {
+          if (this.outputFails.has(worktree)) throw new Error('Permission denied')
+          if (!this.outputs.delete(worktree)) return false
+          this.trail.push(`clean ${worktree}`)
+          return true
         },
       },
       transport: {
         deliver: async (agent, event): Promise<Delivery> => {
           if (!reachable(agent)) return 'failed'
           this.delivered.push({ agent, event })
+          this.trail.push(`${agent} ${event.type}${event.ticket ? ` ${event.ticket}` : ''}`)
           return 'delivered'
         },
         isUp: async (agent) => reachable(agent),
@@ -416,6 +429,32 @@ describe('other status changes', () => {
     expect(world.state.assignments).toEqual({})
     expect(world.worktrees.has('/slots/amelia-1/pmj-1')).toBe(true)
     expect(world.events('lead')[0]?.text).toContain('could not be removed')
+  })
+
+  test("Done: _bmad-output goes from the ticket worktree, which is then removed, and from the owner's own worktree", async () => {
+    await started()
+    world.outputs.add('/slots/amelia-1/pmj-1')
+    world.outputs.add('/agents/amelia-1')
+    world.outputs.add('/agents/amelia-2')
+    world.status('p1', 'Done', 'bot')
+    await dispatcher.tick()
+    expect(world.worktrees.has('/slots/amelia-1/pmj-1')).toBe(false)
+    expect([...world.outputs]).toEqual(['/agents/amelia-2'])
+    expect(world.events('lead')).toEqual([])
+    expect(world.logs.join('\n')).toContain('amelia-1: deleted _bmad-output in /agents/amelia-1')
+  })
+
+  test("Dropped: _bmad-output is deleted too; a failure is alerted and frees the slot anyway", async () => {
+    await started()
+    world.outputs.add('/agents/amelia-1')
+    world.outputFails.add('/agents/amelia-1')
+    world.status('p1', 'Dropped')
+    await dispatcher.tick()
+    expect(world.worktrees.has('/slots/amelia-1/pmj-1')).toBe(false)
+    expect(world.state.assignments).toEqual({})
+    expect(world.events('lead').map((e) => e.text)).toEqual([
+      'amelia-1: _bmad-output in /agents/amelia-1 could not be deleted: Permission denied',
+    ])
   })
 
   test('a ticket removed from Notion while assigned is alerted', async () => {
@@ -675,6 +714,45 @@ describe('sessions', () => {
     world.later(6_000)
     await dispatcher.maintain()
     expect(world.control).toEqual(['clear amelia-1'])
+  })
+
+  test("the owner's _bmad-output stays through prepare_clear and goes once the clear is done, before new work", async () => {
+    managed(['lead', 'amelia-1'])
+    await seeded(ticket('p1', 1), ticket('p2', 2))
+    world.status('p1', 'Approved')
+    await dispatcher.tick()
+    world.outputs.add('/slots/amelia-1/pmj-1')
+    world.outputs.add('/agents/amelia-1')
+    world.status('p1', 'Done', 'bot')
+    world.status('p2', 'Approved')
+    await dispatcher.tick()
+    expect(world.trail).toEqual(['amelia-1 ticket_approved PMJ-1', 'clean /slots/amelia-1/pmj-1', 'amelia-1 prepare_clear PMJ-1'])
+    expect(world.state.clears['amelia-1']?.cleanOutput).toBe(true)
+
+    world.later(MINUTE)
+    world.turn('amelia-1')
+    world.later(1_500)
+    await dispatcher.maintain()
+    expect(world.control).toEqual(['clear amelia-1'])
+    expect(world.outputs.has('/agents/amelia-1')).toBe(true)
+
+    await dispatcher.maintain()
+    expect(world.trail.slice(-2)).toEqual(['clean /agents/amelia-1', 'amelia-1 ticket_approved PMJ-2'])
+    expect(world.state.clears).toEqual({})
+  })
+
+  test("a stopped owner gets no clear, so its _bmad-output goes at once", async () => {
+    managed(['lead', 'amelia-1'])
+    await seeded(ticket('p1', 1))
+    world.status('p1', 'Approved')
+    await dispatcher.tick()
+    world.running.delete('amelia-1')
+    await dispatcher.maintain()
+    world.outputs.add('/agents/amelia-1')
+    world.status('p1', 'Done', 'bot')
+    await dispatcher.tick()
+    expect(world.outputs.size).toBe(0)
+    expect(world.state.clears).toEqual({})
   })
 
   test("a /clear the session doesn't confirm in a minute alerts the lead", async () => {

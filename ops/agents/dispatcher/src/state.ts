@@ -26,6 +26,8 @@ export type ClearRequest = {
   typedAt: string | null
   /** Tell the human through the agent's bot once the clear is done (they sent /clear). */
   tell?: boolean
+  /** Delete _bmad-output in the agent's own worktree once the clear is done: its ticket is Done or Dropped. */
+  cleanOutput?: boolean
 }
 
 export type State = {

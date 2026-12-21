@@ -6,6 +6,8 @@ import { dirname, join } from 'node:path'
 import { RELEASE_BRANCH } from './config.ts'
 
 const TICKET_BRANCH = /^agent\/pmj-[0-9]+-[a-z0-9][a-z0-9-]*$/
+/** BMAD's output folder, `core.output_folder` in _bmad/config.toml. */
+export const BMAD_OUTPUT = '_bmad-output'
 const TIMEOUT_MS = 120_000
 
 export class GitError extends Error {}
@@ -67,6 +69,16 @@ export class Git {
     const exists = (await this.run(['-C', this.repo, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`])).code === 0
     if (exists) await this.git(['worktree', 'add', '--quiet', path, branch])
     else await this.git(['worktree', 'add', '--quiet', '--no-track', '-b', branch, path, `origin/${base}`])
+  }
+
+  /**
+   * Deletes the untracked and ignored files under `<worktree>/_bmad-output`, where BMAD writes its
+   * plans; tracked files there stay. False when the worktree has no such folder.
+   */
+  async cleanOutput(worktree: string): Promise<boolean> {
+    if (!existsSync(join(worktree, BMAD_OUTPUT))) return false
+    await this.git(['clean', '-d', '-x', '--force', '--quiet', '--', BMAD_OUTPUT], worktree)
+    return true
   }
 
   /** Removes a ticket worktree. Git refuses when it has uncommitted changes; the branch stays. */

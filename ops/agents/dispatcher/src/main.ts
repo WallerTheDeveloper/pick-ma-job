@@ -90,6 +90,7 @@ async function main(argv: string[]): Promise<void> {
     lead: config.lead,
     plans: config.plans,
     slotsDir: config.slotsDir,
+    agentsDir: config.agentsDir,
     humanGithubLogins: config.humanGithubLogins,
     notion,
     github,
