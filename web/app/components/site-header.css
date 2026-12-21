@@ -18,15 +18,15 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  min-width: 0;
   margin-left: auto;
 }
 
 .chap a {
+  --line-inset: 0px;
   position: relative;
   display: block;
+  flex: none;
   width: 34px;
-  min-width: 0;
   height: 24px;
 }
 
@@ -35,22 +35,22 @@
   content: "";
   position: absolute;
   top: 11px;
-  left: 0;
-  right: 0;
+  left: var(--line-inset);
+  right: var(--line-inset);
   height: 2px;
   border-radius: 2px;
-  background: #2e333c;
+  background: #646b77;
 }
 
 /* Progress through the chapter, drawn over its track. */
 .chap a::after {
   right: auto;
-  width: calc(var(--f, 0) * 100%);
+  width: calc(var(--f, 0) * (100% - 2 * var(--line-inset)));
   background: var(--primary);
 }
 
 .chap a.on::before {
-  background: #454b56;
+  background: #7b818c;
 }
 
 .chn {
@@ -66,17 +66,38 @@
   }
 
   .chap {
-    gap: 4px;
+    gap: 0;
     margin-right: auto;
   }
 
+  /* The links touch, so that each is 24px wide. The inset keeps their lines apart. */
   .chap a {
-    width: 18px;
+    --line-inset: 2px;
+    width: 24px;
   }
 }
 
 @media (max-width: 600px) {
   .top {
-    gap: 12px;
+    gap: 8px;
+  }
+}
+
+/* Too narrow for one row: the chapter bar goes below the app mark and the button. */
+@media (max-width: 359px) {
+  .top {
+    flex-wrap: wrap;
+    justify-content: space-between;
+  }
+
+  .chap {
+    order: 1;
+    width: 100%;
+    justify-content: center;
+  }
+
+  /* The second row's height: 24px links and the 8px gap. */
+  .top ~ main {
+    padding-top: 32px;
   }
 }

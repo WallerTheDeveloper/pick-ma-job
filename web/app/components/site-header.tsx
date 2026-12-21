@@ -37,7 +37,7 @@ export function SiteHeader({ chaptersRef, chapterNameRef }: SiteHeaderProps) {
       <a
         href="#add"
         className={buttonVariants({
-          className: "[@media(max-width:600px)]:px-4 [@media(max-width:600px)]:text-[14px]",
+          className: "[@media(max-width:600px)]:px-2 [@media(max-width:600px)]:text-[14px]",
         })}
       >
         Add to Claude
