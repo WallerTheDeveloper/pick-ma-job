@@ -3,13 +3,17 @@
 @import "shadcn/tailwind.css";
 @import "@fontsource-variable/geist";
 @import "@fontsource-variable/geist-mono";
+/* In a layer below the utilities, so a utility class can still override a component. */
+@import "./components/site-header.css" layer(components);
+@import "./components/copy-field.css" layer(components);
 
-@custom-variant dark (&:is(.dark *));
+/* The only theme is dark, so shadcn's `dark:` classes always apply, whatever the system setting. */
+@custom-variant dark (&);
 
 @theme inline {
     --font-heading: var(--font-sans);
-    --font-sans: 'Geist Variable', sans-serif;
-    --font-mono: 'Geist Mono Variable', monospace;
+    --font-sans: 'Geist Variable', ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    --font-mono: 'Geist Mono Variable', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     --color-sidebar-ring: var(--sidebar-ring);
     --color-sidebar-border: var(--sidebar-border);
     --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -51,82 +55,74 @@
 }
 
 :root {
-    --background: oklch(1 0 0);
-    --foreground: oklch(0.145 0 0);
-    --card: oklch(1 0 0);
-    --card-foreground: oklch(0.145 0 0);
-    --popover: oklch(1 0 0);
-    --popover-foreground: oklch(0.145 0 0);
-    --primary: oklch(0.205 0 0);
-    --primary-foreground: oklch(0.985 0 0);
-    --secondary: oklch(0.97 0 0);
-    --secondary-foreground: oklch(0.205 0 0);
-    --muted: oklch(0.97 0 0);
-    --muted-foreground: oklch(0.556 0 0);
-    --accent: oklch(0.97 0 0);
-    --accent-foreground: oklch(0.205 0 0);
-    --destructive: oklch(0.577 0.245 27.325);
-    --border: oklch(0.922 0 0);
-    --input: oklch(0.922 0 0);
-    --ring: oklch(0.708 0 0);
+    --background: #0B0C0F;
+    --foreground: #EDEFF2;
+    --card: #121419;
+    --card-foreground: #EDEFF2;
+    --popover: #121419;
+    --popover-foreground: #EDEFF2;
+    --primary: #C8F542;
+    --primary-foreground: #0B0C0F;
+    --secondary: #1A1D23;
+    --secondary-foreground: #EDEFF2;
+    --muted: #1A1D23;
+    --muted-foreground: #9BA1AB;
+    --accent: #1A1D23;
+    --accent-foreground: #EDEFF2;
+    --destructive: oklch(0.704 0.191 22.216);
+    --border: #262A32;
+    --input: #262A32;
+    --ring: #C8F542;
     --chart-1: oklch(0.87 0 0);
     --chart-2: oklch(0.556 0 0);
     --chart-3: oklch(0.439 0 0);
     --chart-4: oklch(0.371 0 0);
     --chart-5: oklch(0.269 0 0);
     --radius: 0.625rem;
-    --sidebar: oklch(0.985 0 0);
-    --sidebar-foreground: oklch(0.145 0 0);
-    --sidebar-primary: oklch(0.205 0 0);
-    --sidebar-primary-foreground: oklch(0.985 0 0);
-    --sidebar-accent: oklch(0.97 0 0);
-    --sidebar-accent-foreground: oklch(0.205 0 0);
-    --sidebar-border: oklch(0.922 0 0);
-    --sidebar-ring: oklch(0.708 0 0);
-}
-
-.dark {
-    --background: oklch(0.145 0 0);
-    --foreground: oklch(0.985 0 0);
-    --card: oklch(0.205 0 0);
-    --card-foreground: oklch(0.985 0 0);
-    --popover: oklch(0.205 0 0);
-    --popover-foreground: oklch(0.985 0 0);
-    --primary: oklch(0.922 0 0);
-    --primary-foreground: oklch(0.205 0 0);
-    --secondary: oklch(0.269 0 0);
-    --secondary-foreground: oklch(0.985 0 0);
-    --muted: oklch(0.269 0 0);
-    --muted-foreground: oklch(0.708 0 0);
-    --accent: oklch(0.269 0 0);
-    --accent-foreground: oklch(0.985 0 0);
-    --destructive: oklch(0.704 0.191 22.216);
-    --border: oklch(1 0 0 / 10%);
-    --input: oklch(1 0 0 / 15%);
-    --ring: oklch(0.556 0 0);
-    --chart-1: oklch(0.87 0 0);
-    --chart-2: oklch(0.556 0 0);
-    --chart-3: oklch(0.439 0 0);
-    --chart-4: oklch(0.371 0 0);
-    --chart-5: oklch(0.269 0 0);
-    --sidebar: oklch(0.205 0 0);
-    --sidebar-foreground: oklch(0.985 0 0);
-    --sidebar-primary: oklch(0.488 0.243 264.376);
-    --sidebar-primary-foreground: oklch(0.985 0 0);
-    --sidebar-accent: oklch(0.269 0 0);
-    --sidebar-accent-foreground: oklch(0.985 0 0);
-    --sidebar-border: oklch(1 0 0 / 10%);
-    --sidebar-ring: oklch(0.556 0 0);
+    --sidebar: #121419;
+    --sidebar-foreground: #EDEFF2;
+    --sidebar-primary: #C8F542;
+    --sidebar-primary-foreground: #0B0C0F;
+    --sidebar-accent: #1A1D23;
+    --sidebar-accent-foreground: #EDEFF2;
+    --sidebar-border: #262A32;
+    --sidebar-ring: #C8F542;
 }
 
 @layer base {
   * {
-    @apply border-border outline-ring/50;
-    }
-  body {
-    @apply bg-background text-foreground;
-    }
+    @apply border-border;
+  }
   html {
-    @apply font-sans;
-    }
+    @apply bg-background font-sans;
+    color-scheme: dark;
+  }
+  body {
+    @apply bg-background text-foreground antialiased;
+    font-size: 16px;
+    line-height: 1.55;
+    overflow-x: clip;
+  }
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 3px;
+  }
+  /* These take focus only from a script or an in-page link, and nobody can operate them. */
+  [tabindex="-1"] {
+    outline: none;
+  }
+}
+
+/* With motion on, the static wordmark would flash before the animation draws it from nothing.
+   It waits 2 s for the animated one, and shows after that in case the script never loads. */
+@layer components {
+  .motion .wordmark > svg:not(.pmj-logo) {
+    animation: wordmark-wait 2s step-end backwards;
+  }
+}
+
+@keyframes wordmark-wait {
+  from {
+    visibility: hidden;
+  }
 }

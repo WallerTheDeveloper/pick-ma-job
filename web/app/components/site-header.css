@@ -1,0 +1,82 @@
+.top {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  padding: 12px max(4vw, 16px);
+  background: rgba(11, 12, 15, 0.72);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.chap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin-left: auto;
+}
+
+.chap a {
+  position: relative;
+  display: block;
+  width: 34px;
+  min-width: 0;
+  height: 24px;
+}
+
+.chap a::before,
+.chap a::after {
+  content: "";
+  position: absolute;
+  top: 11px;
+  left: 0;
+  right: 0;
+  height: 2px;
+  border-radius: 2px;
+  background: #2e333c;
+}
+
+/* Progress through the chapter, drawn over its track. */
+.chap a::after {
+  right: auto;
+  width: calc(var(--f, 0) * 100%);
+  background: var(--primary);
+}
+
+.chap a.on::before {
+  background: #454b56;
+}
+
+.chn {
+  min-width: 8.5em;
+  margin-right: auto;
+  font: 500 13px var(--font-mono);
+  color: var(--muted-foreground);
+}
+
+@media (max-width: 899px) {
+  .chn {
+    display: none;
+  }
+
+  .chap {
+    gap: 4px;
+    margin-right: auto;
+  }
+
+  .chap a {
+    width: 18px;
+  }
+}
+
+@media (max-width: 600px) {
+  .top {
+    gap: 12px;
+  }
+}
