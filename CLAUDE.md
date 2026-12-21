@@ -32,6 +32,22 @@ python db/migrate.py          # Always run migrations before restarting
 bash deploy.sh                # Pull, build frontend, restart systemd service
 ```
 
+## v2 web app (`web/`)
+
+React Router 8 (framework mode) with Vite, separate from the Python backend and from v1's `frontend/`. `/` is prerendered and there is no Node server at runtime: `web/build/client` is plain static files. Needs Node 22.22 or newer.
+
+```bash
+cd web && npm ci
+npm run dev                   # Vite dev server on :5173
+npm run build                 # Outputs to web/build/client/
+npm run preview               # Serves the build on :4173
+npm run typecheck
+npm run lint
+npm test                      # Vitest unit tests, beside their files in app/
+npx playwright install chromium  # Once, before the first e2e run
+npm run e2e                   # Playwright against the build; run npm run build first
+```
+
 ## Architecture
 
 ### Request lifecycle
