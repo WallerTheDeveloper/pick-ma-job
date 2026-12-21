@@ -19,7 +19,7 @@ The dispatcher acts only on tickets with Origin = Agent. It compares each status
 | A queued ticket starts | `git fetch origin <release branch>`, then a worktree at `~/pmj/slots/<agent>/pmj-<n>` on a new branch `agent/pmj-<n>-<slug>` from `origin/<release branch>`, then `ticket_approved` to that agent. |
 | The human sets Changes Requested | `changes_requested` to the product owner. |
 | The human sets Not Approved After PR | `pr_not_approved` to the owning developer. |
-| Done | Remove the ticket's worktree (the branch stays), free the slot, look at the queue again. Then clear contexts (below). |
+| Done | Delete the untracked files in the worktree's `_bmad-output/`, remove the ticket's worktree (the branch stays), free the slot, look at the queue again. Then clear contexts (below). |
 | Dropped while a developer owns it | `ticket_dropped` to the developer, then as for Done. |
 | The ticket's PR is merged | `pr_merged` to the owner, once. |
 | New comments or reviews on the PR by a person who can write to the repo, not the machine account | `pr_comment` to the owner, with the text. |
@@ -35,7 +35,7 @@ Every 10 seconds (`PMJ_WAKE_SECONDS`) the dispatcher looks after the sessions, t
 |---|---|
 | An event or an agent message waits for an agent that isn't running | `launch.sh start <name>`, one start at a time and at most once every 2 minutes per agent. A failed start alerts the lead once. |
 | A ticket is Approved | It goes to a free developer slot whose session answers, or else to a stopped one, which is then started. A slot whose last start failed isn't used. |
-| A ticket is Done or Dropped | `prepare_clear` to its developer and to each running agent it exchanged `message_agent` messages with while it held the ticket, unless that agent owns, or talked with the owner of, another ticket that is still running. Each one adds unfinished work with `add_backlog` (below). Once its turn has ended and it has been idle for a second, the dispatcher types `/clear`; while a clear waits, it checks every second. Events queued after the request wait until the session confirms the clear (SessionStart with source `clear`); with no confirmation in a minute, the lead is alerted and the events go out. |
+| A ticket is Done or Dropped | `prepare_clear` to its developer and to each running agent it exchanged `message_agent` messages with while it held the ticket, unless that agent owns, or talked with the owner of, another ticket that is still running. Each one adds unfinished work with `add_backlog` (below). Once its turn has ended and it has been idle for a second, the dispatcher types `/clear`; while a clear waits, it checks every second. Events queued after the request wait until the session confirms the clear (SessionStart with source `clear`); with no confirmation in a minute, the lead is alerted and the events go out. When the developer's clear is done, and before the events held for it go out, the dispatcher deletes the untracked files in `_bmad-output/` of the developer's own worktree, `~/pmj/agents/<name>`, where BMAD keeps its build plans (D-155). A developer that isn't running gets no clear, so its folder is deleted at once. |
 | An agent calls `clear_context` (its human sent `/clear` in Telegram) | The same clear, without `prepare_clear`. Once the session confirms it, the agent's bot tells the human `Context cleared.`; if it doesn't confirm, the bot says so. |
 | An agent has had no turn for 60 minutes (`PMJ_IDLE_STOP_MINUTES`) | `launch.sh stop <name>`, unless it owns a ticket, has events waiting, is being cleared, or is busy. |
 | The human writes to a stopped agent's bot | The bot answers `Starting <Name>.`, and the dispatcher starts the agent, whose Telegram plugin then receives the message. A lone `/clear` is answered and dropped without starting the agent. Messages from anyone else are dropped, as the plugin would. |
@@ -59,7 +59,7 @@ Every 10 seconds (`PMJ_WAKE_SECONDS`) the dispatcher looks after the sessions, t
 | `~/.config/pmj-agents/telegram-user-id` | the human's Telegram id. Without it, the dispatcher doesn't look at stopped agents' bots. |
 | `~/.local/state/pmj-agents/activity/<name>` | each session's last state, written by `../claude/hooks/activity.sh` |
 
-Environment overrides: `PMJ_REPO` (default `~/pmj/repo`), `PMJ_SLOTS_DIR`, `PMJ_CONFIG_DIR`, `PMJ_EVENTS_SECRET_FILE`, `PMJ_STATE_DIR`, `PMJ_ROSTER`, `PMJ_POLL_SECONDS` (default 60, at least 30), `PMJ_LAUNCH` (default `../launch.sh`), `PMJ_WAKE_SECONDS` (default 10, at least 5), `PMJ_IDLE_STOP_MINUTES` (default 60; 0 never stops an agent), `PMJ_MANAGE_AGENTS` (default 1; 0 turns off starting, clearing and stopping, as before this change). `launch.sh` passes its own paths and tmux session name to the dispatcher.
+Environment overrides: `PMJ_REPO` (default `~/pmj/repo`), `PMJ_SLOTS_DIR`, `PMJ_AGENTS_DIR` (default `~/pmj/agents`), `PMJ_CONFIG_DIR`, `PMJ_EVENTS_SECRET_FILE`, `PMJ_STATE_DIR`, `PMJ_ROSTER`, `PMJ_POLL_SECONDS` (default 60, at least 30), `PMJ_LAUNCH` (default `../launch.sh`), `PMJ_WAKE_SECONDS` (default 10, at least 5), `PMJ_IDLE_STOP_MINUTES` (default 60; 0 never stops an agent), `PMJ_MANAGE_AGENTS` (default 1; 0 turns off starting, clearing and stopping, as before this change). `launch.sh` passes its own paths and tmux session name to the dispatcher.
 
 Requirements:
 - The Notion integration needs read and update content, read and insert comments, and user information without email addresses (`../README.md`, "Notion").
@@ -83,7 +83,7 @@ It has no runtime dependencies. `launch.sh start` runs it in the tmux window `di
 - The first run records the board and acts on nothing. Tickets that were already Approved start only after the human sets them to Approved again.
 - Notion says who edited a page last, not who changed which property. If the human and an agent both edit the same ticket within one poll, the dispatcher sees only the last editor.
 - At most 25 Depends on per ticket: Notion's query returns 25 relations, and the dispatcher won't start a ticket with more.
-- A worktree with uncommitted changes is not removed; the lead is alerted instead.
+- A worktree with uncommitted changes outside `_bmad-output/` is not removed; the lead is alerted instead. Tracked files in `_bmad-output/` are never deleted.
 - `/clear` is typed into the tmux window as keys. If someone is typing in that window at the same moment, the keys mix.
 - A session that never ends its turn, for example one waiting on a permission prompt nobody answers, stays `busy`: it is never cleared or stopped.
 

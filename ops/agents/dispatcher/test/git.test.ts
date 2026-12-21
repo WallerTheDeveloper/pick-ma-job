@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Git, spawnGit } from '../src/git.ts'
@@ -71,6 +71,36 @@ describe('Git', () => {
     rmSync(path, { recursive: true, force: true })
     await g.removeWorktree(path)
     expect(await git('-C', repo, 'worktree', 'list')).not.toContain('pmj-5')
+  })
+
+  test('cleanOutput deletes untracked and ignored files under _bmad-output only, so the worktree can be removed', async () => {
+    const g = new Git(repo)
+    const path = join(root, 'slots', 'amelia-2', 'pmj-6')
+    await g.prepareWorktree('agent/pmj-6-x', 'release/v2.0.0', path)
+    expect(await g.cleanOutput(path)).toBe(false)
+
+    const output = join(path, '_bmad-output')
+    mkdirSync(join(output, 'research-x'), { recursive: true })
+    writeFileSync(join(output, 'tracked.md'), 'kept\n')
+    await git('-C', path, 'add', '_bmad-output/tracked.md')
+    await git('-C', path, '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', 'commit', '--quiet', '-m', 'tracked')
+    writeFileSync(join(output, 'plan-pmj-6-x.md'), 'plan\n')
+    writeFileSync(join(output, 'research-x', 'notes.md'), 'notes\n')
+    appendFileSync(join(repo, '.git', 'info', 'exclude'), '*.log\n')
+    writeFileSync(join(output, 'ignored.log'), 'log\n')
+    writeFileSync(join(path, 'wip.txt'), 'unsaved\n')
+    await expect(g.removeWorktree(path)).rejects.toThrow()
+
+    expect(await g.cleanOutput(path)).toBe(true)
+    expect(existsSync(join(output, 'tracked.md'))).toBe(true)
+    expect(existsSync(join(output, 'plan-pmj-6-x.md'))).toBe(false)
+    expect(existsSync(join(output, 'research-x'))).toBe(false)
+    expect(existsSync(join(output, 'ignored.log'))).toBe(false)
+    expect(existsSync(join(path, 'wip.txt'))).toBe(true)
+    await expect(g.removeWorktree(path)).rejects.toThrow()
+    rmSync(join(path, 'wip.txt'))
+    await g.removeWorktree(path)
+    expect(existsSync(path)).toBe(false)
   })
 
   test('refuses branch and base names outside the team patterns', async () => {

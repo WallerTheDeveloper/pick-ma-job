@@ -59,6 +59,8 @@ export type GitHubPort = {
 export type GitPort = {
   prepareWorktree(branch: string, base: string, path: string): Promise<void>
   removeWorktree(path: string): Promise<void>
+  /** Deletes the untracked files in <worktree>/_bmad-output; false when there is no such folder. */
+  cleanOutput(worktree: string): Promise<boolean>
 }
 export type Delivery = 'delivered' | 'failed' | 'rejected'
 export type Transport = {
@@ -75,6 +77,8 @@ export type DispatcherOptions = {
   lead: string
   plans: Record<string, string>
   slotsDir: string
+  /** The agents' own worktrees, ~/pmj/agents/<name>. */
+  agentsDir: string
   humanGithubLogins: string[]
   notion: NotionPort
   github: GitHubPort
@@ -330,6 +334,8 @@ export class Dispatcher {
       case 'release':
         if (!assignment) return
         try {
+          // BMAD's output alone would keep git from removing the worktree (D-155).
+          await this.o.git.cleanOutput(assignment.worktree)
           await this.o.git.removeWorktree(assignment.worktree)
         } catch (err) {
           this.alert(`${ref} is ${ticket.status}, but its worktree ${assignment.worktree} could not be removed: ${message(err)}`)
@@ -337,7 +343,7 @@ export class Dispatcher {
         delete state.assignments[ticket.id]
         delete state.seenFeedback[ticket.id]
         this.o.log(`${ref}: ${assignment.agent} is free again`)
-        this.clearAfterTicket(ticket, assignment)
+        if (!this.clearAfterTicket(ticket, assignment)) await this.cleanAgentOutput(assignment.agent)
         return
       case 'send': {
         if (action.to === 'po') {
@@ -588,15 +594,18 @@ export class Dispatcher {
   /**
    * After Done or Dropped: the owner and the agents it messaged with while it held the ticket
    * save unfinished work as backlog, then their contexts are cleared. An agent that still works
-   * on another ticket keeps its context.
+   * on another ticket keeps its context. Once the owner's clear is done, the _bmad-output folder
+   * in its own worktree is deleted (D-155). False when the owner gets no clear: the caller then
+   * deletes that folder at once.
    */
-  private clearAfterTicket(ticket: Ticket, assignment: Assignment): void {
+  private clearAfterTicket(ticket: Ticket, assignment: Assignment): boolean {
     const { state } = this
     const ref = ticketRef(ticket)
     const owner = assignment.agent
     const involved = (state.involved[ticket.id] ?? []).filter((agent) => agent !== owner)
     delete state.involved[ticket.id]
-    if (!this.o.control) return
+    if (!this.o.control) return false
+    let ownerCleared = false
     const owners = new Set(Object.values(state.assignments).map((a) => a.agent))
     const onOtherTickets = new Set(Object.values(state.involved).flat())
     const status = ticket.status ?? 'closed'
@@ -619,20 +628,46 @@ export class Dispatcher {
           'The dispatcher clears your context once this turn ends.',
         meta: { page: ticket.id },
       })
-      this.requestClear(agent, `${ref} is ${status}`)
+      this.requestClear(agent, `${ref} is ${status}`, false, agent === owner)
+      if (agent === owner) ownerCleared = true
     }
+    return ownerCleared
   }
 
   /** Events queued from now on wait until the clear is done. */
-  private requestClear(agent: string, reason: string, tell = false): void {
+  private requestClear(agent: string, reason: string, tell = false, cleanOutput = false): void {
     const existing = this.state.clears[agent]
     if (existing && existing.typedAt === null) {
       existing.holdFrom = this.state.nextId
       if (tell) existing.tell = true
+      if (cleanOutput) existing.cleanOutput = true
       return
     }
-    this.state.clears[agent] = { reason, requestedAt: this.now(), holdFrom: this.state.nextId, typedAt: null, tell }
+    // A clear already typed is replaced; the folder it was to delete is deleted after the new one.
+    const clean = cleanOutput || existing?.cleanOutput === true
+    this.state.clears[agent] = {
+      reason,
+      requestedAt: this.now(),
+      holdFrom: this.state.nextId,
+      typedAt: null,
+      tell,
+      ...(clean ? { cleanOutput: true } : {}),
+    }
     this.o.log(`${agent}: context to be cleared (${reason})`)
+  }
+
+  /**
+   * Deletes the untracked files in _bmad-output of the agent's own worktree, ~/pmj/agents/<name>
+   * (D-155). There BMAD keeps a developer's build plans, which a launcher start would otherwise
+   * count as local changes that keep the worktree off the latest master.
+   */
+  private async cleanAgentOutput(agent: string): Promise<void> {
+    const worktree = join(this.o.agentsDir, agent)
+    try {
+      if (await this.o.git.cleanOutput(worktree)) this.o.log(`${agent}: deleted _bmad-output in ${worktree}`)
+    } catch (err) {
+      this.alert(`${agent}: _bmad-output in ${worktree} could not be deleted: ${message(err)}`)
+    }
   }
 
   /** Types /clear into idle sessions that wait for one and checks that it took. True when one finished. */
@@ -641,7 +676,9 @@ export class Dispatcher {
     const { state } = this
     const now = this.clock()
     let finished = false
+    const outputs: string[] = []
     const done = (agent: string, line: string): void => {
+      if (state.clears[agent]?.cleanOutput) outputs.push(agent)
       delete state.clears[agent]
       finished = true
       this.o.log(line)
@@ -693,6 +730,8 @@ export class Dispatcher {
         this.quiet(`clear-${agent}`, `typing /clear into ${agent} failed: ${message(err)}`)
       }
     }
+    // Before the events held for the clear go out, so a new ticket's plan is never deleted.
+    for (const agent of outputs) await this.cleanAgentOutput(agent)
     return finished
   }
 

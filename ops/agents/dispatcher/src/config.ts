@@ -41,6 +41,8 @@ export type Roster = {
 export type DispatcherConfig = Roster & {
   repo: string
   slotsDir: string
+  /** The agents' own worktrees, ~/pmj/agents/<name>. */
+  agentsDir: string
   stateFile: string
   notionToken: string
   githubToken: string
@@ -262,6 +264,7 @@ export function loadConfig(env: Record<string, string | undefined>, io: ConfigIo
     ...roster,
     repo,
     slotsDir: env.PMJ_SLOTS_DIR || join(home, 'pmj', 'slots'),
+    agentsDir: env.PMJ_AGENTS_DIR || join(home, 'pmj', 'agents'),
     stateFile: join(stateDir, 'state.json'),
     notionToken,
     githubToken,
