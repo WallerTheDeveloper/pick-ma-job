@@ -50,7 +50,7 @@
 }
 
 .chap a.on::before {
-  background: var(--muted-foreground);
+  background: #7b818c;
 }
 
 .chn {
