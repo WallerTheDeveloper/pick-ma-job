@@ -18,7 +18,7 @@ test("puts the heading in the skip link's target, between the header and the foo
   const main = screen.getByRole("main")
   expect(main).toHaveAttribute("id", "main")
   expect(main).toHaveAttribute("tabindex", "-1")
-  expect(main).toContainElement(screen.getByRole("heading", { level: 1, name: "Pick Ma Job" }))
+  expect(main).toContainElement(screen.getByRole("heading", { level: 1, name: "Only the jobs you'd actually take." }))
   expect(main.previousElementSibling).toBe(screen.getByRole("banner"))
   expect(main.nextElementSibling).toBe(screen.getByRole("contentinfo"))
 })

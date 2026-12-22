@@ -12,7 +12,7 @@ test("the built page renders and requests nothing from another host", async ({ p
 
   await page.goto("/", { waitUntil: "networkidle" })
 
-  await expect(page.getByRole("heading", { level: 1, name: "Pick Ma Job" })).toBeVisible()
+  await expect(page.getByRole("heading", { level: 1, name: "Only the jobs you'd actually take." })).toBeVisible()
   expect(foreign).toEqual([])
   expect(errors).toEqual([])
 })
@@ -22,6 +22,6 @@ test.describe("without JavaScript", () => {
 
   test("the prerendered HTML shows the page", async ({ page }) => {
     await page.goto("/")
-    await expect(page.getByRole("heading", { level: 1, name: "Pick Ma Job" })).toBeVisible()
+    await expect(page.getByRole("heading", { level: 1, name: "Only the jobs you'd actually take." })).toBeVisible()
   })
 })
