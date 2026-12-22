@@ -121,6 +121,41 @@
   }
 }
 
+/* The landing's chapters. With motion on, each one is `--len` long and its block stays in view while
+   the page scrolls through it. With reduced motion or without JavaScript, the blocks just stack. */
+@layer components {
+  .ch {
+    position: relative;
+  }
+  .motion .ch {
+    height: var(--len);
+  }
+  .pin {
+    position: relative;
+    min-height: max(100svh, 640px);
+    overflow: hidden;
+  }
+  .motion .pin {
+    position: sticky;
+    top: 0;
+    height: 100svh;
+    min-height: 600px;
+  }
+
+  /* The header has a second row here, 32px high. The page starts below it, so the blocks and the
+     targets of in-page links stop below it too. */
+  @media (max-width: 359px) {
+    html {
+      scroll-padding-top: 32px;
+    }
+    .motion .pin {
+      top: 32px;
+      height: calc(100svh - 32px);
+      min-height: 568px;
+    }
+  }
+}
+
 @keyframes wordmark-wait {
   from {
     visibility: hidden;
