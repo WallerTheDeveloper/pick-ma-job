@@ -8,6 +8,7 @@ import { ChatChapter } from "@/landing/chapters/chat"
 import { FilterChapter } from "@/landing/chapters/filter"
 import { LimitsChapter } from "@/landing/chapters/limits"
 import { PrivacyChapter } from "@/landing/chapters/privacy"
+import { StartChapter } from "@/landing/chapters/start"
 import { startLanding } from "@/landing/engine"
 import { createChatScene } from "@/landing/scenes/chat"
 import { createCoverageScene } from "@/landing/scenes/coverage"
@@ -64,11 +65,7 @@ export default function Home() {
           </section>
         ))}
         <section ref={startRef} id="start" aria-labelledby="start-title">
-          <div className="min-h-svh">
-            <h2 id="start-title" className="px-4 pt-24">
-              Only the jobs you'd actually take.
-            </h2>
-          </div>
+          <StartChapter headingId="start-title" />
         </section>
       </main>
       <SiteFooter />

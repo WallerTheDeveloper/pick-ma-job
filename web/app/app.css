@@ -1051,6 +1051,74 @@
   }
 }
 
+/* The last section. `--foot` is the footer's height, which grows where its items wrap: together they
+   fill one screen, and the glow's size counts both. */
+@layer components {
+  .end {
+    --bf: clamp(44px, 7.4vw, 104px);
+    --foot: 91px;
+    display: grid;
+    align-content: center;
+    justify-items: center;
+    gap: 32px;
+    min-height: calc(100svh - var(--foot));
+    padding: 120px max(5vw, 16px) 64px;
+    border-top: 1px solid var(--border);
+    background: radial-gradient(80% 70% at 50% 45%, #151a12 0%, var(--background) 60%) no-repeat;
+    background-size: 100% calc(100% + var(--foot));
+    text-align: center;
+  }
+  .end h2 {
+    max-width: 8.8em;
+    font-size: var(--bf);
+    font-weight: 600;
+    line-height: 0.98;
+    letter-spacing: -0.045em;
+    text-wrap: balance;
+  }
+  .end .go {
+    display: grid;
+    justify-items: center;
+    gap: 16px;
+  }
+  .end p {
+    font-size: 20px;
+    line-height: 1.45;
+    white-space: nowrap;
+  }
+  /* Keeps the message inside the gap above the button, also at the phone's 24px. */
+  .end .copy-s {
+    line-height: 1.2;
+  }
+
+  @media (max-width: 600px) {
+    .end {
+      gap: 24px;
+    }
+    .end p {
+      font-size: 17px;
+      white-space: normal;
+    }
+  }
+  /* "Copied" is wider than "Copy" and would push the URL onto a second line. The row's gap has room for
+     the few pixels it lacks. Narrower screens can't fit the URL on one line at all. */
+  @media (min-width: 360px) and (max-width: 600px) {
+    .end code {
+      white-space: nowrap;
+    }
+  }
+  @media (max-width: 594px) {
+    .end {
+      --foot: 125px;
+    }
+  }
+  @media (max-width: 425px) {
+    .end {
+      --foot: 158px;
+    }
+  }
+}
+
 @keyframes wordmark-wait {
   from {
     visibility: hidden;
