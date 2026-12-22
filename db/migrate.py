@@ -8,14 +8,20 @@ Usage: python db/migrate.py
 
 import asyncio
 import logging
+import sys
 from pathlib import Path
 
 import asyncpg
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 MIGRATIONS_DIR = Path(__file__).parent / "migrations"
+MIN_PGVECTOR = (0, 7, 0)  # the first version with halfvec
 
 logger = logging.getLogger(__name__)
+
+
+class PgvectorTooOldError(Exception):
+    """The database's pgvector extension is older than `MIN_PGVECTOR`."""
 
 
 class MigrateSettings(BaseSettings):
@@ -30,6 +36,19 @@ class MigrateSettings(BaseSettings):
     )
 
     database_url: str
+
+
+async def check_pgvector(conn: asyncpg.Connection) -> None:
+    """Raise `PgvectorTooOldError` if `vector` is installed but too old."""
+    installed = await conn.fetchval("SELECT extversion FROM pg_extension WHERE extname = 'vector'")
+    if installed is None or tuple(int(part) for part in installed.split(".")) >= MIN_PGVECTOR:
+        return
+    required = ".".join(str(part) for part in MIN_PGVECTOR)
+    raise PgvectorTooOldError(
+        f"pgvector {installed} is installed, but {required} or later is required. "
+        "Install a newer pgvector on the database server and, if the extension already "
+        "existed in this database, run ALTER EXTENSION vector UPDATE. Then run this script again."
+    )
 
 
 async def run(database_url: str, migrations_dir: Path = MIGRATIONS_DIR) -> None:
@@ -51,6 +70,7 @@ async def run(database_url: str, migrations_dir: Path = MIGRATIONS_DIR) -> None:
             logger.info("Applying %s", path.name)
             async with conn.transaction():
                 await conn.execute(path.read_text(encoding="utf-8"))
+                await check_pgvector(conn)
                 await conn.execute(
                     "INSERT INTO schema_migrations (filename) VALUES ($1)", path.name
                 )
@@ -59,6 +79,15 @@ async def run(database_url: str, migrations_dir: Path = MIGRATIONS_DIR) -> None:
         await conn.close()
 
 
-if __name__ == "__main__":
+def main() -> None:
+    """Migrate the database in `DATABASE_URL`."""
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    asyncio.run(run(MigrateSettings().database_url))
+    try:
+        asyncio.run(run(MigrateSettings().database_url))
+    except PgvectorTooOldError as exc:
+        logger.error("%s", exc)
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()
