@@ -2,22 +2,29 @@ import { useEffect, useRef, type CSSProperties } from "react"
 
 import { SiteFooter } from "@/components/site-footer"
 import { SiteHeader } from "@/components/site-header"
+import { AddChapter } from "@/landing/chapters/add"
+import { AskChapter } from "@/landing/chapters/ask"
+import { ChatChapter } from "@/landing/chapters/chat"
 import { FilterChapter } from "@/landing/chapters/filter"
-import { startLanding, type Scene } from "@/landing/engine"
+import { LimitsChapter } from "@/landing/chapters/limits"
+import { PrivacyChapter } from "@/landing/chapters/privacy"
+import { startLanding } from "@/landing/engine"
+import { createChatScene } from "@/landing/scenes/chat"
+import { createCoverageScene } from "@/landing/scenes/coverage"
 import { createFilterScene } from "@/landing/scenes/filter"
+import { createMessageScene } from "@/landing/scenes/message"
+import { createPrivacyScene } from "@/landing/scenes/privacy"
+import { createSetupScene } from "@/landing/scenes/setup"
 
 /** `len` is how much scrolling the chapter takes while its block is pinned. */
 const CHAPTERS = [
   { id: "story", len: "440vh", Block: FilterChapter, createScene: createFilterScene },
-  { id: "chat", len: "300vh", title: "Up to 20 jobs. Best first." },
-  { id: "add", len: "560vh", title: "Add it to Claude once." },
-  { id: "ask", len: "300vh", title: "Tell Claude three things." },
-  { id: "private", len: "300vh", title: "Used for one search. Then gone." },
-  { id: "limits", len: "240vh", title: "What it covers today." },
+  { id: "chat", len: "300vh", Block: ChatChapter, createScene: createChatScene },
+  { id: "add", len: "560vh", Block: AddChapter, createScene: createSetupScene },
+  { id: "ask", len: "300vh", Block: AskChapter, createScene: createMessageScene },
+  { id: "private", len: "300vh", Block: PrivacyChapter, createScene: createPrivacyScene },
+  { id: "limits", len: "240vh", Block: LimitsChapter, createScene: createCoverageScene },
 ]
-
-// For the chapters that have nothing to draw yet.
-const EMPTY_SCENE: Scene = { measure() {}, render() {} }
 
 export default function Home() {
   const chaptersRef = useRef<HTMLElement>(null)
@@ -34,7 +41,7 @@ export default function Home() {
         links: [...chaptersRef.current!.querySelectorAll("a")],
         chapterName: chapterNameRef.current!,
       },
-      CHAPTERS.map(({ createScene }, i) => createScene?.(chapters[i]) ?? EMPTY_SCENE),
+      CHAPTERS.map(({ createScene }, i) => createScene(chapters[i])),
     )
   }, [])
 
@@ -42,7 +49,7 @@ export default function Home() {
     <>
       <SiteHeader chaptersRef={chaptersRef} chapterNameRef={chapterNameRef} />
       <main id="main" tabIndex={-1}>
-        {CHAPTERS.map(({ id, len, title, Block }, i) => (
+        {CHAPTERS.map(({ id, len, Block }, i) => (
           <section
             key={id}
             ref={(section) => {
@@ -53,15 +60,7 @@ export default function Home() {
             style={{ "--len": len } as CSSProperties}
             aria-labelledby={`${id}-title`}
           >
-            {Block ? (
-              <Block headingId={`${id}-title`} />
-            ) : (
-              <div className="pin">
-                <h2 id={`${id}-title`} className="px-4 pt-24">
-                  {title}
-                </h2>
-              </div>
-            )}
+            <Block headingId={`${id}-title`} />
           </section>
         ))}
         <section ref={startRef} id="start" aria-labelledby="start-title">
