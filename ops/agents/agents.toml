@@ -135,6 +135,7 @@ notion = true
 "v2.0.0-prototype" = "release/v2.0.0"
 # Test tickets for the team's end-to-end check (ops/agents/docs/). Its PRs are never merged into master.
 "agent-test" = "release/agent-test"
+"agent-team" = "release/agent-team"
 
 [dispatcher]
 port = 8790
