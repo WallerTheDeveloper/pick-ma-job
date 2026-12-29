@@ -15,6 +15,7 @@ JOB: dict[str, Any] = {
     "id": 4012345,
     "absolute_url": "https://boards.greenhouse.io/acme/jobs/4012345",
     "title": "Data Engineer",
+    "first_published": "2026-10-05T08:00:00-04:00",
     "updated_at": "2026-11-02T09:30:00-05:00",
     "location": {"name": "Berlin"},
     "offices": [
@@ -49,7 +50,7 @@ async def test_every_field_is_mapped(client: RobotsClient, api: respx.MockRouter
         work_mode=None,
         countries=(),
         employment_type=None,
-        source_posted_at=datetime.fromisoformat("2026-11-02T14:30:00+00:00"),
+        source_posted_at=datetime.fromisoformat("2026-10-05T12:00:00+00:00"),
         description="Build & run",
         is_listed=True,
     )
@@ -69,9 +70,18 @@ async def test_light_mode_has_no_description(client: RobotsClient, api: respx.Mo
 async def test_missing_optional_values(
     client: RobotsClient, api: respx.MockRouter, location: Any
 ) -> None:
-    changes = {"location": location, "offices": None, "updated_at": None, "content": None}
-    job = await fetch_one(client, api, JOB | changes)
+    blanks = dict.fromkeys(("offices", "first_published", "updated_at", "content"))
+    job = await fetch_one(client, api, JOB | blanks | {"location": location})
     assert (job.location_text, job.source_posted_at, job.description) == ("", None, "")
+
+
+@pytest.mark.parametrize("missing", [{}, {"first_published": None}], ids=["absent", "null"])
+async def test_the_posting_date_falls_back_to_updated_at(
+    client: RobotsClient, api: respx.MockRouter, missing: dict[str, Any]
+) -> None:
+    base = {key: JOB[key] for key in JOB if key != "first_published"}
+    job = await fetch_one(client, api, base | missing)
+    assert job.source_posted_at == datetime.fromisoformat("2026-11-02T14:30:00+00:00")
 
 
 @pytest.mark.parametrize(
