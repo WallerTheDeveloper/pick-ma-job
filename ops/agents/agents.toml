@@ -113,6 +113,16 @@ notion = true
 github = true
 
 [[agent]]
+name = "amelia-3"
+display = "Amelia 3"
+skill = "bmad-agent-dev"
+model = "opus"
+port = 8813
+role = "Developer: implements approved agent tickets."
+notion = true
+github = true
+
+[[agent]]
 name = "murat"
 display = "Murat"
 skill = "bmad-tea"
@@ -143,6 +153,6 @@ notion_data_source = "433012c7-399b-8184-8b3c-000b3cbe1ab4"
 # The Decisions database: only the human sets Decided, Rejected or Superseded (D-140), and
 # agents add rows as Proposed or Open with the propose_decision tool.
 decisions_data_source = "43a012c7-399b-816f-890d-000ba0952c0e"
-developers = ["amelia-1", "amelia-2"]
+developers = ["amelia-1", "amelia-2", "amelia-3"]
 product_owner = "sofia"
 lead = "lead"

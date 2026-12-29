@@ -30,18 +30,18 @@ def test_repo_roster_has_the_agreed_team() -> None:
     agents = roster.load_roster(ROSTER_FILE)
     assert [a.name for a in agents] == [
         "lead", "mary", "john", "sally", "winston", "sofia",
-        "amelia-1", "amelia-2", "murat", "smithy",
+        "amelia-1", "amelia-2", "amelia-3", "murat", "smithy",
     ]
     skills = {a.name: a.skill for a in agents}
     assert skills["lead"] == "bmad"
     assert skills["sofia"] == "bmad-agent-po"
-    assert skills["amelia-1"] == skills["amelia-2"] == "bmad-agent-dev"
+    assert skills["amelia-1"] == skills["amelia-2"] == skills["amelia-3"] == "bmad-agent-dev"
     assert skills["murat"] == "bmad-tea"
     assert skills["smithy"] == "bmad-toolsmith"
     # Every agent but the lead reads Decisions and Knowledge in Notion (D-144).
     assert [a.name for a in agents if not a.notion] == ["lead"]
     # Opus for the developers, the architect and the toolsmith, Sonnet for the rest (thread decisions, 2026-12-17).
-    assert {a.name for a in agents if a.model == "opus"} == {"winston", "amelia-1", "amelia-2", "smithy"}
+    assert {a.name for a in agents if a.model == "opus"} == {"winston", "amelia-1", "amelia-2", "amelia-3", "smithy"}
     assert {a.name for a in agents if a.model == "sonnet"} == {"lead", "mary", "john", "sally", "sofia", "murat"}
     # Only the designer works in Figma (D-147).
     assert [a.name for a in agents if a.figma] == ["sally"]
@@ -116,7 +116,7 @@ def test_duplicate_ports_are_refused(tmp_path: Path) -> None:
 
 def test_repo_roster_ports_are_unique_and_set() -> None:
     ports = [a.port for a in roster.load_roster(ROSTER_FILE)]
-    assert None not in ports and len(set(ports)) == 10
+    assert None not in ports and len(set(ports)) == 11
 
 
 def test_tab_in_value_is_refused(tmp_path: Path) -> None:
@@ -201,11 +201,11 @@ def test_check_skills_names_missing_skills(tmp_path: Path) -> None:
 def test_list_output_is_tab_separated(capsys: pytest.CaptureFixture[str]) -> None:
     assert roster.main(["list", str(ROSTER_FILE)]) == 0
     lines = capsys.readouterr().out.splitlines()
-    assert len(lines) == 10
+    assert len(lines) == 11
     assert lines[0].split("\t")[:3] == ["lead", "Lead", "bmad"]
     assert lines[0].split("\t")[4:] == ["no", "no", "8801", "sonnet", "no"]
-    assert [line.split("\t")[4] for line in lines].count("yes") == 9
-    assert [line.split("\t")[0] for line in lines if line.split("\t")[5] == "yes"] == ["sofia", "amelia-1", "amelia-2"]
+    assert [line.split("\t")[4] for line in lines].count("yes") == 10
+    assert [line.split("\t")[0] for line in lines if line.split("\t")[5] == "yes"] == ["sofia", "amelia-1", "amelia-2", "amelia-3"]
     assert [line.split("\t")[0] for line in lines if line.split("\t")[8] == "yes"] == ["sally"]
 
 
