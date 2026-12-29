@@ -37,6 +37,40 @@ test("has one h1, and hides the drawing from assistive technology", async ({ pag
   await expect(story(page).locator(".hint")).toHaveAttribute("aria-hidden", "true")
 })
 
+for (const [width, height] of [
+  [360, 800],
+  [390, 844],
+]) {
+  test.describe(`at ${width} x ${height}`, () => {
+    test.use({ viewport: { width, height } })
+
+    test("each step's text is fully inside the screen while it's active", async ({ page }) => {
+      await page.goto("/")
+      await page.evaluate(() => document.fonts.ready)
+      // A scroll position within each step.
+      for (const [i, share] of [0, 0.27, 0.38, 0.5, 1].entries()) {
+        await scrollTo(page, share)
+        const active = story(page).locator(".steps li.on")
+        await expect(active.locator("b")).toHaveText(STEPS[i])
+        await expect(active).toBeInViewport({ ratio: 1 })
+      }
+    })
+  })
+}
+
+for (const [width, shown] of [
+  [360, false],
+  [899, false],
+  [900, true],
+] as const) {
+  test(`the scroll hint is ${shown ? "shown" : "hidden"} at ${width} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 })
+    await page.goto("/")
+    await expect(page.locator("html")).toHaveClass(/\bmotion\b/)
+    await expect(story(page).locator(".hint")).toBeVisible({ visible: shown })
+  })
+}
+
 for (const width of [1280, 360]) {
   test.describe(`at ${width} px`, () => {
     test.use({ viewport: { width, height: 800 } })
