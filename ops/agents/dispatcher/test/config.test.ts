@@ -49,7 +49,7 @@ describe('parseRoster', () => {
 
   test("the repo's agents.toml is valid", () => {
     const roster = parseRoster(readFileSync(REPO_ROSTER, 'utf8'))
-    expect(roster.developers).toEqual(['amelia-1', 'amelia-2'])
+    expect(roster.developers).toEqual(['amelia-1', 'amelia-2', 'amelia-3'])
     expect(roster.productOwner).toBe('sofia')
     expect(roster.lead).toBe('lead')
     const ports = [...roster.agents.values()].map((a) => a.port)

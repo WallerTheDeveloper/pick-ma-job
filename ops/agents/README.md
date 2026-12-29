@@ -1,6 +1,6 @@
 # Agent team
 
-Ten BMAD agents run on a Windows PC, inside WSL2. Each agent is its own Claude Code session in a tmux window, works in its own git worktree, and talks to its human through its own Telegram bot in a private chat. The human gives the work and approves anything outside the agents' allow list.
+Eleven BMAD agents run on a Windows PC, inside WSL2. Each agent is its own Claude Code session in a tmux window, works in its own git worktree, and talks to its human through its own Telegram bot in a private chat. The human gives the work and approves anything outside the agents' allow list.
 
 Step 1, in place: the agents chat, read and research. Step 2 adds the ticket workflow, see "Workflow agents" below, and `dispatcher/`, which polls Notion and GitHub and starts the work. The launcher runs the dispatcher and gives every agent the pmj-events channel. The decisions behind it are D-115 to D-146 in the Notion database "Decisions" (Project Management → Decisions).
 
@@ -12,7 +12,7 @@ Step 1, in place: the agents chat, read and research. Step 2 adds the ticket wor
 | sally | `bmad-agent-ux-designer` | Sonnet | UX and visual design, and edits in Figma |
 | winston | `bmad-agent-architect` | Opus | architecture and design decisions |
 | sofia | `bmad-agent-po` | Sonnet | agent tickets |
-| amelia-1, amelia-2 | `bmad-agent-dev` | Opus | implementing approved tickets |
+| amelia-1, amelia-2, amelia-3 | `bmad-agent-dev` | Opus | implementing approved tickets |
 | murat | `bmad-tea` | Sonnet | test strategy and test reviews |
 | smithy | `bmad-toolsmith` | Opus | new agents and skills for the team |
 
@@ -131,7 +131,7 @@ Every agent is also denied file edits in `~/pmj/repo`, the clone the launcher ru
 
 The team shares one Claude Pro plan, so each of these keeps turns and context small. They need Claude Code 2.1.335 or later; `launch.sh start` warns when it's older (`claude update`).
 
-- **Model per agent.** `model` in `agents.toml` is passed as `--model`: Opus for winston, amelia-1, amelia-2 and smithy, Sonnet for the rest. Sonnet 5.5's API price per token is half of Opus 5.5's ($2 and $10 against $4 and $20 per million input and output tokens). `bmad-build-auto` runs its review subagents at the session's model (its `step-04-review.md`), so the Amelias' builds stay on Opus.
+- **Model per agent.** `model` in `agents.toml` is passed as `--model`: Opus for winston, amelia-1, amelia-2, amelia-3 and smithy, Sonnet for the rest. Sonnet 5.5's API price per token is half of Opus 5.5's ($2 and $10 against $4 and $20 per million input and output tokens). `bmad-build-auto` runs its review subagents at the session's model (its `step-04-review.md`), so the Amelias' builds stay on Opus.
 - **No start-up turn.** An agent starts without a prompt and sends no `online` message. It loads its skill when its first message or event of a session arrives.
 - **Background features off.** `claude/agent-settings.json` sets `awaySummaryEnabled`, `promptSuggestionEnabled` and `idleCompaction` to `false`: no recap when you come back, no suggested next prompt, no compaction of an idle session. A long session still compacts automatically when its context is full.
 - **Agents run only when needed.** The dispatcher starts an agent when an event or another agent's message waits for it, or when you write to its bot while it's stopped (the bot answers `Starting <Name>.` and the agent gets your message once it runs). It stops an agent after 60 minutes without a turn (`PMJ_IDLE_STOP_MINUTES`), unless the agent owns a ticket, has events waiting, or is being cleared. A stopped agent's next session starts with an empty context.
@@ -142,7 +142,7 @@ How it knows a session is idle: `claude/hooks/activity.sh` runs as a Claude Code
 
 ## Workflow agents
 
-Agents with `github = true` in `agents.toml` (Sofia and both Amelias) follow `.claude/skills/pmj-ticket-workflow`. Without asking, they may commit, push their own `agent/pmj-<n>-<slug>` or `agent/plan-<slug>` branch, open that branch's PR into the plan's release branch, run tests, and update their own Notion tickets. They never merge a PR and never push to `master`, `versions/*` or `release/*`. Every other agent keeps the step 1 rules: no push, no `gh`, no branch changes.
+Agents with `github = true` in `agents.toml` (Sofia and the Amelias) follow `.claude/skills/pmj-ticket-workflow`. Without asking, they may commit, push their own `agent/pmj-<n>-<slug>` or `agent/plan-<slug>` branch, open that branch's PR into the plan's release branch, run tests, and update their own Notion tickets. They never merge a PR and never push to `master`, `versions/*` or `release/*`. Every other agent keeps the step 1 rules: no push, no `gh`, no branch changes.
 
 - **Release branches.** `[plans]` in `agents.toml` maps each Notion Plan to the release branch its PRs target, such as `v2.0.0-landing` to `release/v2.0.0`. The human creates each release branch on GitHub before approving the plan's first ticket, and merges it into `master`.
 - **Pre-push hook.** `launch.sh setup` sets `core.hooksPath` of `~/pmj/repo` to `hooks/`, so every agent worktree runs `hooks/pre-push`. It refuses a push unless the current branch is `agent/pmj-<n>-<slug>` or `agent/plan-<slug>` and the push goes to that same branch without deleting or rewriting it. GitHub's rulesets (T03) enforce the same on the server.
@@ -170,7 +170,7 @@ One-time setup, signed in to GitHub as the owner of the repo:
    ~/pmj/repo/ops/agents/launch.sh set-github-app <client-id> '/mnt/c/Users/<you>/Downloads/<app>.private-key.pem'
    ```
    It checks the key, the installation and the permissions with GitHub, copies the key, makes the App the commit author in `~/pmj/repo`, and removes the machine account's old `GH_TOKEN`.
-5. Delete the downloaded `.pem` file, then run `launch.sh restart dispatcher sofia amelia-1 amelia-2`.
+5. Delete the downloaded `.pem` file, then run `launch.sh restart dispatcher sofia amelia-1 amelia-2 amelia-3`.
 
 - **Change its permissions:** save them on the App's page, accept them on the installation (https://github.com/settings/installations), then run `launch.sh set-github-app` again.
 - **Replace the key:** generate a new one on the App's page, run `launch.sh set-github-app` with it, then delete the old key there.
@@ -216,7 +216,7 @@ There are no new subscriptions: Telegram bots, the GitHub App, BMAD, tmux and Fi
 Claude usage, from the `/usage` screen of 2026-12-17 (FACT, from the human): 52% of the week used by day 3; by skill, `bmad-agent-dev` 12%, `bmad-agent-po` 7%, `bmad-agent-ux-designer` 5%, and `bmad-tea`, `bmad-agent-architect`, `bmad-agent-analyst`, `bmad-agent-pm` and `bmad-toolsmith` 4% each.
 - **Models (ESTIMATE).** Assumes Pro counts usage in proportion to API price, which Anthropic doesn't publish. The skills moved to Sonnet (po, ux, tea, analyst, pm) add up to 7 + 5 + 4 × 3 = 24% of the week; at half the price per token that becomes 12%, so the week's usage falls by about 12 points, plus the lead's share, which `/usage` doesn't list by skill.
 - **Clearing (ESTIMATE).** Each turn re-reads the whole context, mostly from the cache. A turn after a clear reads about S tokens (system prompt, rules and tools) instead of S + H (the conversation so far), so a cleared agent's turns cost S / (S + H) of what they did. With S = 30K and H = 150K, that is one sixth.
-- **Start-up turns.** 10 fewer turns for each full start.
+- **Start-up turns.** 11 fewer turns for each full start.
 
 **Figma (ESTIMATE): $0 a month,** on the free Starter plan, while writing to the canvas is free during Figma's beta. After the beta, writing becomes a paid, usage-based feature at a price Figma hasn't published ([Figma](https://help.figma.com/hc/en-us/articles/39252411778583-Figma-MCP-server-FAQs)). A Professional Full seat, for 5,000 read calls a day instead of 20 a month, costs €20 a month billed monthly or €16 billed annually ([Figma](https://help.figma.com/hc/en-us/articles/27468498501527)).
 
