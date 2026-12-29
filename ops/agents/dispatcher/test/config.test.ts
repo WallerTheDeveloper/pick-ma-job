@@ -113,14 +113,14 @@ describe('loadConfig', () => {
   const env = { HOME: '/h', PMJ_ROSTER: '/r/agents.toml' }
   const files = {
     '/r/agents.toml': { text: ROSTER },
-    '/h/.config/pmj-agents/.env': { text: 'NOTION_TOKEN=n\nGH_TOKEN=g\nNOTION_HUMAN_USER_IDS=a, b\nGITHUB_HUMAN_LOGINS=Someone\n' },
+    '/h/.config/pmj-agents/.env': { text: 'NOTION_TOKEN=n\nNOTION_HUMAN_USER_IDS=a, b\nGITHUB_HUMAN_LOGINS=Someone\n' },
     '/h/.config/pmj-agents/events-secret': { text: SECRET + '\n' },
   }
 
   test('reads everything with the default paths', () => {
     const config = loadConfig(env, io(files))
     expect(config.notionToken).toBe('n')
-    expect(config.githubToken).toBe('g')
+    expect(config.githubAppDir).toBe('/h/.config/pmj-agents/github-app')
     expect(config.humanNotionIds).toEqual(['a', 'b'])
     expect(config.humanGithubLogins).toEqual(['someone'])
     expect(config.secret).toBe(SECRET)
@@ -128,6 +128,7 @@ describe('loadConfig', () => {
     expect(config.repoName).toBe('repo')
     expect(config.repo).toBe('/h/pmj/repo')
     expect(config.slotsDir).toBe('/h/pmj/slots')
+    expect(config.agentsDir).toBe('/h/pmj/agents')
     expect(config.stateFile).toBe('/h/.local/state/pmj-agents/state.json')
     expect(config.intervalMs).toBe(60_000)
     expect(config.manageAgents).toBe(true)
@@ -156,8 +157,8 @@ describe('loadConfig', () => {
   })
 
   test('refuses secrets files others can read, missing tokens, a short secret and a short interval', () => {
-    expect(() => loadConfig(env, io({ ...files, '/h/.config/pmj-agents/.env': { text: 'NOTION_TOKEN=n\nGH_TOKEN=g', mode: 0o100644 } }))).toThrow('chmod 600')
-    expect(() => loadConfig(env, io({ ...files, '/h/.config/pmj-agents/.env': { text: 'NOTION_TOKEN=n' } }))).toThrow('GH_TOKEN')
+    expect(() => loadConfig(env, io({ ...files, '/h/.config/pmj-agents/.env': { text: 'NOTION_TOKEN=n', mode: 0o100644 } }))).toThrow('chmod 600')
+    expect(() => loadConfig(env, io({ ...files, '/h/.config/pmj-agents/.env': { text: 'OTHER=1' } }))).toThrow('NOTION_TOKEN')
     expect(() => loadConfig(env, io({ ...files, '/h/.config/pmj-agents/events-secret': { text: 'short' } }))).toThrow('at least 32')
     expect(() => loadConfig({ ...env, PMJ_POLL_SECONDS: '5' }, io(files))).toThrow('PMJ_POLL_SECONDS')
   })

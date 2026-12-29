@@ -30,6 +30,8 @@ export type Roster = {
   port: number
   /** Notion data source of the Tickets database. */
   dataSource: string
+  /** Notion data source of the Decisions database; null when not set. */
+  decisionsSource: string | null
   /** Developer slots, in the order they are handed tickets. */
   developers: string[]
   productOwner: string
@@ -39,12 +41,15 @@ export type Roster = {
 export type DispatcherConfig = Roster & {
   repo: string
   slotsDir: string
+  /** The agents' own worktrees, ~/pmj/agents/<name>. */
+  agentsDir: string
   stateFile: string
   notionToken: string
-  githubToken: string
+  /** The agents' GitHub App: app.json, key.pem and token.json (../../github/app.ts). */
+  githubAppDir: string
   /** Empty: every Notion person counts as the human. */
   humanNotionIds: string[]
-  /** Empty: every repo owner, member or collaborator except the machine account counts. */
+  /** Empty: every repo owner, member or collaborator except the agents counts. */
   humanGithubLogins: string[]
   secret: string
   owner: string
@@ -118,6 +123,10 @@ export function parseRoster(text: string): Roster {
   if (typeof section.notion_data_source !== 'string' || !NOTION_ID.test(section.notion_data_source)) {
     throw new ConfigError('[dispatcher] notion_data_source must be the Tickets data source id')
   }
+  const decisions = section.decisions_data_source
+  if (decisions !== undefined && (typeof decisions !== 'string' || !NOTION_ID.test(decisions))) {
+    throw new ConfigError('[dispatcher] decisions_data_source must be the Decisions data source id')
+  }
 
   const agentNamed = (name: unknown, what: string): RosterAgent => {
     const agent = typeof name === 'string' ? agents.get(name) : undefined
@@ -144,6 +153,7 @@ export function parseRoster(text: string): Roster {
     plans,
     port,
     dataSource: section.notion_data_source,
+    decisionsSource: decisions ?? null,
     developers,
     productOwner: po.name,
     lead: lead.name,
@@ -220,9 +230,7 @@ export function loadConfig(env: Record<string, string | undefined>, io: ConfigIo
   const configDir = env.PMJ_CONFIG_DIR || join(home, '.config', 'pmj-agents')
   const secrets = parseEnvFile(readPrivate(io, join(configDir, '.env'), 'the secrets file'))
   const notionToken = secrets.NOTION_TOKEN ?? ''
-  const githubToken = secrets.GH_TOKEN ?? ''
   if (!notionToken) throw new ConfigError(`no NOTION_TOKEN in ${join(configDir, '.env')}`)
-  if (!githubToken) throw new ConfigError(`no GH_TOKEN in ${join(configDir, '.env')}`)
 
   const secretPath = env.PMJ_EVENTS_SECRET_FILE || join(configDir, 'events-secret')
   const secret = readPrivate(io, secretPath, 'the events secret file').trim()
@@ -255,9 +263,10 @@ export function loadConfig(env: Record<string, string | undefined>, io: ConfigIo
     ...roster,
     repo,
     slotsDir: env.PMJ_SLOTS_DIR || join(home, 'pmj', 'slots'),
+    agentsDir: env.PMJ_AGENTS_DIR || join(home, 'pmj', 'agents'),
     stateFile: join(stateDir, 'state.json'),
     notionToken,
-    githubToken,
+    githubAppDir: join(configDir, 'github-app'),
     humanNotionIds: list(secrets.NOTION_HUMAN_USER_IDS),
     humanGithubLogins: list(secrets.GITHUB_HUMAN_LOGINS).map((login) => login.toLowerCase()),
     secret,

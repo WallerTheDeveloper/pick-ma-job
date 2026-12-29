@@ -7,6 +7,7 @@ function setup(result: 'delivered' | 'queued' = 'delivered', clear: 'accepted' |
   const messages: { from: string; to: string; text: string }[] = []
   const clears: string[] = []
   const backlog: { from: string; title: string; text: string }[] = []
+  const decisions: { from: string; kind: string; title: string; text: string }[] = []
   const handler = makeHandler({
     secret: SECRET,
     agents: new Set(['sofia', 'amelia-1']),
@@ -23,6 +24,11 @@ function setup(result: 'delivered' | 'queued' = 'delivered', clear: 'accepted' |
       backlog.push({ from, title, text })
       return 'https://www.notion.so/page'
     },
+    proposeDecision: async (from, kind, title, text) => {
+      if (title === 'fail') throw new Error('Notion POST /v1/pages failed (400): bad')
+      decisions.push({ from, kind, title, text })
+      return 'D-147 https://www.notion.so/d147'
+    },
   })
   const request = (path: string, init: { method?: string; headers?: Record<string, string>; body?: string } = {}) =>
     handler(
@@ -32,7 +38,7 @@ function setup(result: 'delivered' | 'queued' = 'delivered', clear: 'accepted' |
         body: init.body,
       }),
     )
-  return { messages, clears, backlog, request }
+  return { messages, clears, backlog, decisions, request }
 }
 
 const body = (value: unknown) => JSON.stringify(value)
@@ -105,5 +111,37 @@ describe('dispatcher HTTP', () => {
     const failed = await request('/backlog', { body: body({ from: 'sofia', title: 'fail', text: 'x' }) })
     expect(failed.status).toBe(502)
     expect(await failed.text()).toContain('Notion refused the page')
+  })
+})
+
+describe('POST /decision', () => {
+  test('adds a decision, defaulting kind to decision', async () => {
+    const { request, decisions } = setup()
+    const response = await request('/decision', { body: body({ from: 'sofia', title: ' Ship without sign-up. ', text: ' Why. ' }) })
+    expect(response.status).toBe(201)
+    expect(await response.text()).toBe('D-147 https://www.notion.so/d147')
+    expect(decisions).toEqual([{ from: 'sofia', kind: 'decision', title: 'Ship without sign-up.', text: 'Why.' }])
+  })
+
+  test('adds a question with no text', async () => {
+    const { request, decisions } = setup()
+    expect((await request('/decision', { body: body({ from: 'sofia', kind: 'question', title: 'Which countries?' }) })).status).toBe(201)
+    expect(decisions).toEqual([{ from: 'sofia', kind: 'question', title: 'Which countries?', text: '' }])
+  })
+
+  test('refuses bad bodies and answers 502 when Notion fails', async () => {
+    const { request, decisions } = setup()
+    for (const bad of [
+      { from: 'ghost', title: 'x' },
+      { from: 'sofia', title: ' ' },
+      { from: 'sofia', title: 'a\nb' },
+      { from: 'sofia', title: 'x'.repeat(1001) },
+      { from: 'sofia', title: 'x', kind: 'decided' },
+      { from: 'sofia', title: 'x', text: 3 },
+    ]) {
+      expect((await request('/decision', { body: body(bad) })).status).toBe(400)
+    }
+    expect((await request('/decision', { body: body({ from: 'sofia', title: 'fail' }) })).status).toBe(502)
+    expect(decisions).toEqual([])
   })
 })

@@ -20,8 +20,8 @@ function ctx(fetchImpl: typeof fetch) {
 }
 
 describe('message_agent routing', () => {
-  test('lists message_agent, clear_context and add_backlog', () => {
-    expect(TOOLS.map((t) => t.name)).toEqual(['message_agent', 'clear_context', 'add_backlog'])
+  test('lists message_agent, clear_context, add_backlog and propose_decision', () => {
+    expect(TOOLS.map((t) => t.name)).toEqual(['message_agent', 'clear_context', 'add_backlog', 'propose_decision'])
   })
 
   test('POSTs to the dispatcher with the secret and the session agent as sender', async () => {
@@ -102,6 +102,30 @@ describe('add_backlog', () => {
     const { calls, impl } = fakeFetch()
     for (const args of [{ text: 'x' }, { title: 'a\nb', text: 'x' }, { title: 'x'.repeat(201), text: 'x' }, { title: 'x', text: ' ' }]) {
       expect((await callTool('add_backlog', args, ctx(impl))).isError).toBe(true)
+    }
+    expect(calls).toHaveLength(0)
+  })
+})
+
+describe('propose_decision', () => {
+  test('sends the decision with the session agent as sender and returns the D-number', async () => {
+    const { calls, impl } = fakeFetch(201, 'D-147 https://www.notion.so/d147')
+    const result = await callTool('propose_decision', { decision: ' Ship without sign-up. ', context: 'Owner, in Telegram.', from: 'mallory' }, ctx(impl))
+    expect(result).toEqual({ content: [{ type: 'text', text: 'added to Decisions: D-147 https://www.notion.so/d147' }] })
+    expect(calls[0].url).toBe('http://127.0.0.1:8790/decision')
+    expect(JSON.parse(calls[0].init.body as string)).toEqual({ from: 'john', kind: 'decision', title: 'Ship without sign-up.', text: 'Owner, in Telegram.' })
+  })
+
+  test('a question goes as kind question, and context is optional', async () => {
+    const { calls, impl } = fakeFetch(201, 'D-148 https://www.notion.so/d148')
+    await callTool('propose_decision', { decision: 'Which countries first?', kind: 'question' }, ctx(impl))
+    expect(JSON.parse(calls[0].init.body as string)).toEqual({ from: 'john', kind: 'question', title: 'Which countries first?', text: '' })
+  })
+
+  test('refuses a missing or multi-line decision and an unknown kind without calling the dispatcher', async () => {
+    const { calls, impl } = fakeFetch()
+    for (const args of [{}, { decision: 'a\nb' }, { decision: 'x'.repeat(1001) }, { decision: 'x', kind: 'decided' }, { decision: 'x', context: 3 }]) {
+      expect((await callTool('propose_decision', args, ctx(impl))).isError).toBe(true)
     }
     expect(calls).toHaveLength(0)
   })

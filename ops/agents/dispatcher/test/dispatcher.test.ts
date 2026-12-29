@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, test } from 'bun:test'
 import type { Activity } from '../src/control.ts'
 import { Dispatcher, feedbackText, httpTransport, type Delivery } from '../src/dispatcher.ts'
 import type { Feedback, PullRequest } from '../src/github.ts'
-import type { TicketPage } from '../src/notion.ts'
+import type { DecisionPage, TicketPage } from '../src/notion.ts'
 import type { Editor, Ticket } from '../src/rules.ts'
 import { emptyState, type AgentEvent, type State } from '../src/state.ts'
 import type { Pending } from '../src/telegram.ts'
@@ -44,6 +44,11 @@ class World {
   feedback = new Map<number, Feedback[]>()
   worktrees = new Map<string, string>() // path -> branch
   dirty = new Set<string>()
+  /** Worktrees with an untracked _bmad-output folder. */
+  outputs = new Set<string>()
+  outputFails = new Set<string>()
+  /** Deliveries and _bmad-output deletions, in order. */
+  trail: string[] = []
   delivered: { agent: string; event: AgentEvent }[] = []
   down = new Set<string>()
   logs: string[] = []
@@ -51,6 +56,9 @@ class World {
   state: State = emptyState()
   saves = 0
   drafts: { title: string; body: string }[] = []
+  decisionRows = new Map<string, DecisionPage>()
+  decisionWrites: { page: string; status: string }[] = []
+  proposed: { title: string; status: string; source: string; body: string }[] = []
   // Sessions, for a dispatcher that runs them (managed).
   time = T0
   running = new Set<string>()
@@ -62,6 +70,11 @@ class World {
   polled: string[] = []
   confirmed: string[] = []
   told: { agent: string; text: string }[] = []
+
+  decide(id: string, status: string | null, editor = 'human', number = 1): void {
+    const row = this.decisionRows.get(id)
+    this.decisionRows.set(id, { id, number: row?.number ?? number, name: row?.name ?? 'A decision', status, lastEditedBy: editor })
+  }
 
   set(t: Ticket, editor = 'human'): void {
     this.pages.set(t.id, { ticket: { ...t }, editor })
@@ -123,11 +136,13 @@ class World {
       : {}
     return new Dispatcher({
       dataSource: 'ds',
+      decisionsSource: 'dec',
       developers: ['amelia-1', 'amelia-2'],
       productOwner: 'sofia',
       lead: 'lead',
       plans: { 'v2.0.0-landing': 'release/v2.0.0' },
       slotsDir: '/slots',
+      agentsDir: '/agents',
       humanGithubLogins: [],
       notion: {
         tickets: async (): Promise<TicketPage[]> => {
@@ -149,9 +164,21 @@ class World {
           this.drafts.push({ title, body })
           return `https://www.notion.so/draft-${this.drafts.length}`
         },
+        decisions: async (source) => {
+          if (source !== 'dec') throw new Error(`wrong Decisions source ${source}`)
+          return [...this.decisionRows.values()].map((row) => ({ ...row }))
+        },
+        setDecisionStatus: async (page, status) => {
+          this.decisionWrites.push({ page, status })
+          this.decide(page, status, 'bot')
+        },
+        createDecision: async (_source, title, status, source, body) => {
+          this.proposed.push({ title, status, source, body })
+          return `D-${146 + this.proposed.length} https://www.notion.so/d`
+        },
       },
       github: {
-        login: async () => 'pmj-bot',
+        login: () => 'pmj-agents[bot]',
         pullForBranch: async (branch) => this.pulls.get(branch) ?? null,
         feedback: async (pr) => this.feedback.get(pr) ?? [],
       },
@@ -160,14 +187,21 @@ class World {
           this.worktrees.set(path, branch)
         },
         removeWorktree: async (path) => {
-          if (this.dirty.has(path)) throw new Error('contains modified or untracked files')
+          if (this.dirty.has(path) || this.outputs.has(path)) throw new Error('contains modified or untracked files')
           this.worktrees.delete(path)
+        },
+        cleanOutput: async (worktree) => {
+          if (this.outputFails.has(worktree)) throw new Error('Permission denied')
+          if (!this.outputs.delete(worktree)) return false
+          this.trail.push(`clean ${worktree}`)
+          return true
         },
       },
       transport: {
         deliver: async (agent, event): Promise<Delivery> => {
           if (!reachable(agent)) return 'failed'
           this.delivered.push({ agent, event })
+          this.trail.push(`${agent} ${event.type}${event.ticket ? ` ${event.ticket}` : ''}`)
           return 'delivered'
         },
         isUp: async (agent) => reachable(agent),
@@ -397,6 +431,32 @@ describe('other status changes', () => {
     expect(world.events('lead')[0]?.text).toContain('could not be removed')
   })
 
+  test("Done: _bmad-output goes from the ticket worktree, which is then removed, and from the owner's own worktree", async () => {
+    await started()
+    world.outputs.add('/slots/amelia-1/pmj-1')
+    world.outputs.add('/agents/amelia-1')
+    world.outputs.add('/agents/amelia-2')
+    world.status('p1', 'Done', 'bot')
+    await dispatcher.tick()
+    expect(world.worktrees.has('/slots/amelia-1/pmj-1')).toBe(false)
+    expect([...world.outputs]).toEqual(['/agents/amelia-2'])
+    expect(world.events('lead')).toEqual([])
+    expect(world.logs.join('\n')).toContain('amelia-1: deleted _bmad-output in /agents/amelia-1')
+  })
+
+  test("Dropped: _bmad-output is deleted too; a failure is alerted and frees the slot anyway", async () => {
+    await started()
+    world.outputs.add('/agents/amelia-1')
+    world.outputFails.add('/agents/amelia-1')
+    world.status('p1', 'Dropped')
+    await dispatcher.tick()
+    expect(world.worktrees.has('/slots/amelia-1/pmj-1')).toBe(false)
+    expect(world.state.assignments).toEqual({})
+    expect(world.events('lead').map((e) => e.text)).toEqual([
+      'amelia-1: _bmad-output in /agents/amelia-1 could not be deleted: Permission denied',
+    ])
+  })
+
   test('a ticket removed from Notion while assigned is alerted', async () => {
     await started()
     world.pages.delete('p1')
@@ -418,8 +478,8 @@ describe('GitHub', () => {
   const item = (key: string, author = 'human', body = 'please rename'): Feedback => ({
     key,
     author,
-    authorType: 'User',
-    association: author === 'pmj-bot' ? 'COLLABORATOR' : 'OWNER',
+    authorType: author === 'human' ? 'User' : 'Bot',
+    association: author === 'human' ? 'OWNER' : 'NONE',
     body,
     url: `u-${key}`,
     state: null,
@@ -431,10 +491,10 @@ describe('GitHub', () => {
     await dispatcher.tick()
   }
 
-  test("the human's new comments go to the owner once; the machine account's do not", async () => {
+  test("the human's new comments go to the owner once; the agents' own do not", async () => {
     await started()
     world.pulls.set('agent/pmj-1-ticket-1', pr())
-    world.feedback.set(12, [item('c1'), item('c2', 'pmj-bot')])
+    world.feedback.set(12, [item('c1'), item('c2', 'pmj-agents[bot]')])
     await dispatcher.tick()
     expect(world.events('amelia-1').at(-1)).toEqual({
       type: 'pr_comment',
@@ -448,7 +508,7 @@ describe('GitHub', () => {
     await dispatcher.tick()
     expect(world.events('amelia-1').filter((e) => e.type === 'pr_comment')).toHaveLength(1)
 
-    world.feedback.set(12, [item('c1'), item('c2', 'pmj-bot'), item('rc3', 'human', 'and here')])
+    world.feedback.set(12, [item('c1'), item('c2', 'pmj-agents[bot]'), item('rc3', 'human', 'and here')])
     await dispatcher.tick()
     const last = world.events('amelia-1').at(-1)!
     expect(last.text).toContain('and here')
@@ -656,6 +716,45 @@ describe('sessions', () => {
     expect(world.control).toEqual(['clear amelia-1'])
   })
 
+  test("the owner's _bmad-output stays through prepare_clear and goes once the clear is done, before new work", async () => {
+    managed(['lead', 'amelia-1'])
+    await seeded(ticket('p1', 1), ticket('p2', 2))
+    world.status('p1', 'Approved')
+    await dispatcher.tick()
+    world.outputs.add('/slots/amelia-1/pmj-1')
+    world.outputs.add('/agents/amelia-1')
+    world.status('p1', 'Done', 'bot')
+    world.status('p2', 'Approved')
+    await dispatcher.tick()
+    expect(world.trail).toEqual(['amelia-1 ticket_approved PMJ-1', 'clean /slots/amelia-1/pmj-1', 'amelia-1 prepare_clear PMJ-1'])
+    expect(world.state.clears['amelia-1']?.cleanOutput).toBe(true)
+
+    world.later(MINUTE)
+    world.turn('amelia-1')
+    world.later(1_500)
+    await dispatcher.maintain()
+    expect(world.control).toEqual(['clear amelia-1'])
+    expect(world.outputs.has('/agents/amelia-1')).toBe(true)
+
+    await dispatcher.maintain()
+    expect(world.trail.slice(-2)).toEqual(['clean /agents/amelia-1', 'amelia-1 ticket_approved PMJ-2'])
+    expect(world.state.clears).toEqual({})
+  })
+
+  test("a stopped owner gets no clear, so its _bmad-output goes at once", async () => {
+    managed(['lead', 'amelia-1'])
+    await seeded(ticket('p1', 1))
+    world.status('p1', 'Approved')
+    await dispatcher.tick()
+    world.running.delete('amelia-1')
+    await dispatcher.maintain()
+    world.outputs.add('/agents/amelia-1')
+    world.status('p1', 'Done', 'bot')
+    await dispatcher.tick()
+    expect(world.outputs.size).toBe(0)
+    expect(world.state.clears).toEqual({})
+  })
+
   test("a /clear the session doesn't confirm in a minute alerts the lead", async () => {
     managed(['lead', 'mary'])
     world.clearTakes = false
@@ -834,5 +933,65 @@ describe('httpTransport', () => {
     expect(await transport.isUp('sofia')).toBe(false)
     status = 200
     expect(await transport.isUp('sofia')).toBe(true)
+  })
+})
+
+describe('Decisions guard', () => {
+  const alerts = () => world.delivered.filter((d) => d.agent === 'lead' && d.event.type === 'alert').map((d) => d.event.text)
+
+  test('the first poll records the rows and takes no action', async () => {
+    world.decide('d1', 'Decided', 'bot', 1)
+    await dispatcher.tick()
+    expect(world.decisionWrites).toEqual([])
+    expect(world.state.decisionsSeeded).toBe(true)
+    expect(world.state.decisionStatuses).toEqual({ d1: 'Decided' })
+  })
+
+  test('an agent setting Decided, Rejected or Superseded is set back and the human is told', async () => {
+    world.decide('d1', 'Proposed', 'human', 139)
+    world.decide('d2', 'Decided', 'human', 140)
+    await dispatcher.tick()
+    world.decide('d1', 'Decided', 'bot')
+    world.decide('d2', 'Superseded', 'stranger')
+    await dispatcher.tick()
+    expect(world.decisionWrites).toEqual([
+      { page: 'd1', status: 'Proposed' },
+      { page: 'd2', status: 'Decided' },
+    ])
+    expect(alerts()).toEqual([
+      'D-139 was set to Decided by an agent. Only you set Decided, Rejected or Superseded, so the dispatcher set it back to Proposed.',
+      'D-140 was set to Superseded by someone other than the human. Only you set Decided, Rejected or Superseded, so the dispatcher set it back to Decided.',
+    ])
+    // The revert itself is not acted on again.
+    await dispatcher.tick()
+    expect(world.decisionWrites).toHaveLength(2)
+  })
+
+  test('the human sets any status; agents add and move Open and Proposed rows', async () => {
+    world.decide('d1', 'Proposed', 'human')
+    await dispatcher.tick()
+    world.decide('d1', 'Decided', 'human')
+    world.decide('d2', 'Proposed', 'bot', 2)
+    world.decide('d3', 'Open', 'bot', 3)
+    await dispatcher.tick()
+    expect(world.decisionWrites).toEqual([])
+    expect(alerts()).toEqual([])
+    expect(world.state.decisionStatuses).toEqual({ d1: 'Decided', d2: 'Proposed', d3: 'Open' })
+  })
+
+  test('a new row created as Decided by an agent becomes Proposed', async () => {
+    await dispatcher.tick()
+    world.decide('d9', 'Decided', 'bot', 150)
+    await dispatcher.tick()
+    expect(world.decisionWrites).toEqual([{ page: 'd9', status: 'Proposed' }])
+  })
+
+  test('proposeDecision adds a Proposed decision or an Open question with the agent as source', async () => {
+    expect(await dispatcher.proposeDecision('sofia', 'decision', 'Ship without sign-up.', 'Why.')).toBe('D-147 https://www.notion.so/d')
+    await dispatcher.proposeDecision('sofia', 'question', 'Which countries first?', '')
+    expect(world.proposed).toEqual([
+      { title: 'Ship without sign-up.', status: 'Proposed', source: 'sofia, 2026-12-16', body: 'Why.' },
+      { title: 'Which countries first?', status: 'Open', source: 'sofia, 2026-12-16', body: '' },
+    ])
   })
 })

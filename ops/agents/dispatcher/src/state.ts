@@ -26,6 +26,8 @@ export type ClearRequest = {
   typedAt: string | null
   /** Tell the human through the agent's bot once the clear is done (they sent /clear). */
   tell?: boolean
+  /** Delete _bmad-output in the agent's own worktree once the clear is done: its ticket is Done or Dropped. */
+  cleanOutput?: boolean
 }
 
 export type State = {
@@ -49,6 +51,10 @@ export type State = {
   clears: Record<string, ClearRequest>
   /** Agent -> when an event was last delivered to it. */
   lastDelivered: Record<string, string>
+  /** false until the first Decisions poll has recorded the rows as they were. */
+  decisionsSeeded: boolean
+  /** Decisions page id -> the Status seen at the last poll. */
+  decisionStatuses: Record<string, string | null>
 }
 
 export class StateError extends Error {}
@@ -66,6 +72,8 @@ export function emptyState(): State {
     involved: {},
     clears: {},
     lastDelivered: {},
+    decisionsSeeded: false,
+    decisionStatuses: {},
   }
 }
 

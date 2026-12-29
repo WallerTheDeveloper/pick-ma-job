@@ -3,20 +3,23 @@
 Commands:
   list <roster> [--skills-dir DIR]
       One line per agent: name, display, skill, role, notion and github
-      ("yes" or "no"), port and model ("-" when unset), separated by tabs.
+      ("yes" or "no"), port and model ("-" when unset), and figma ("yes" or
+      "no"), separated by tabs.
       With --skills-dir, fail if an agent's skill folder is missing there.
   plans <roster>
       One line per plan: plan name and its release branch, separated by a tab.
   render <roster> <name> <template> --chat-id ID --project-root DIR --slot-dir DIR
       Print the template with {{rules}} replaced by rules-workflow.md (github
-      agents) or rules-readonly.md (the others) from the template's folder, then
+      agents) or rules-readonly.md (the others) from the template's folder, followed
+      by rules-figma.md for figma agents, then
       {{name}}, {{display}}, {{skill}}, {{role}}, {{chat_id}}, {{project_root}}
       and {{slot_dir}} filled in for that agent.
   settings <roster> <name> --claude-dir DIR --project-root DIR --slot-dir DIR
            [--repo-dir DIR] [--hooks-dir DIR]
       Print the agent's Claude Code settings: agent-settings.json merged with
       role-workflow.json (github agents, plus Edit in their folder and slot) or
-      role-readonly.json, all from --claude-dir. With --hooks-dir, add the hooks
+      role-readonly.json, and with figma.json for figma agents, all from
+      --claude-dir. With --hooks-dir, add the hooks
       that record when the session is busy or idle (claude/hooks/activity.sh).
 
 Exits 1 with a message on stderr when the roster is invalid.
@@ -35,7 +38,7 @@ from pathlib import Path
 NAME_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
 CHAT_ID_PATTERN = re.compile(r"^[0-9]{1,20}$")
 FIELDS = ("name", "display", "skill", "role")
-FLAGS = ("notion", "github")
+FLAGS = ("notion", "github", "figma")
 OPTIONAL_INTS = ("port",)
 OPTIONAL_STRINGS = ("model",)
 # A Claude Code model alias, or a full model id such as claude-sonnet-5-5, optionally with [1m].
@@ -68,6 +71,7 @@ class Agent:
     role: str
     notion: bool = False
     github: bool = False
+    figma: bool = False
     port: int | None = None
     model: str | None = None
 
@@ -192,6 +196,14 @@ def role_name(agent: Agent) -> str:
     return "workflow" if agent.github else "readonly"
 
 
+def rules_text(template_dir: Path, agent: Agent) -> str:
+    """The agent's role rules, followed by the Figma rules for figma agents."""
+    parts = [(template_dir / f"rules-{role_name(agent)}.md").read_text(encoding="utf-8").strip("\n")]
+    if agent.figma:
+        parts.append((template_dir / "rules-figma.md").read_text(encoding="utf-8").strip("\n"))
+    return "\n\n".join(parts)
+
+
 def render(
     template: str, agent: Agent, chat_id: str, project_root: str, slot_dir: str, rules: str = ""
 ) -> str:
@@ -237,17 +249,22 @@ def merged_settings(
     repo_dir: str | None = None,
     hooks_dir: str | None = None,
 ) -> dict:
-    """agent-settings.json plus the agent's role file; permission lists are concatenated.
+    """agent-settings.json plus the agent's role file, and figma.json for figma agents.
+
+    Permission lists are concatenated and enabledPlugins tables merged.
 
     repo_dir is the clone the launcher runs from. Its launcher, hooks and credential helper
     run with the agents' user, so no agent may edit it with its file tools.
     hooks_dir holds activity.sh; with it, the settings record when the session is busy or idle.
     """
     base = json.loads((claude_dir / "agent-settings.json").read_text(encoding="utf-8"))
-    role = json.loads((claude_dir / f"role-{role_name(agent)}.json").read_text(encoding="utf-8"))
+    extras = [f"role-{role_name(agent)}.json"] + (["figma.json"] if agent.figma else [])
     permissions = base.setdefault("permissions", {})
-    for key, rules in role.get("permissions", {}).items():
-        permissions[key] = permissions.get(key, []) + rules
+    for name in extras:
+        extra = json.loads((claude_dir / name).read_text(encoding="utf-8"))
+        for key, rules in extra.get("permissions", {}).items():
+            permissions[key] = permissions.get(key, []) + rules
+        base.setdefault("enabledPlugins", {}).update(extra.get("enabledPlugins", {}))
     if agent.github:
         # Pre-approve file edits only in the agent's own folder and its ticket slot.
         for folder in (check_path(project_root, "project root"), check_path(slot_dir, "slot dir")):
@@ -302,8 +319,9 @@ def main(argv: list[str]) -> int:
                 flags = ("yes" if agent.notion else "no", "yes" if agent.github else "no")
                 port = str(agent.port) if agent.port is not None else "-"
                 model = agent.model or "-"
+                figma = "yes" if agent.figma else "no"
                 sys.stdout.write(
-                    "\t".join((agent.name, agent.display, agent.skill, agent.role, *flags, port, model)) + "\n"
+                    "\t".join((agent.name, agent.display, agent.skill, agent.role, *flags, port, model, figma)) + "\n"
                 )
         elif args.command == "dispatcher":
             sys.stdout.write(f"{load_dispatcher_port(args.roster)}\n")
@@ -313,8 +331,7 @@ def main(argv: list[str]) -> int:
         elif args.command == "render":
             agent = find_agent(agents, args.name)
             template = args.template.read_text(encoding="utf-8")
-            rules_file = args.template.parent / f"rules-{role_name(agent)}.md"
-            rules = rules_file.read_text(encoding="utf-8") if "{{rules}}" in template else ""
+            rules = rules_text(args.template.parent, agent) if "{{rules}}" in template else ""
             sys.stdout.write(render(template, agent, args.chat_id, args.project_root, args.slot_dir, rules))
         else:
             agent = find_agent(agents, args.name)

@@ -171,3 +171,20 @@ export function decide(change: StatusChange, assigned: boolean): Action[] {
   if (assigned && (to === 'Done' || to === 'Dropped')) actions.push({ kind: 'release' })
   return actions
 }
+
+// ---- Decisions database (D-140) ----
+
+/** Decision statuses only the human sets. Anyone may add a row as Open or Proposed. */
+export const DECISION_HUMAN_ONLY = new Set(['Decided', 'Rejected', 'Superseded'])
+
+export type DecisionChange = { from: string | null; to: string | null; editor: Editor }
+
+/**
+ * The status to put a decision back to when someone other than the human set Decided, Rejected
+ * or Superseded; null when the change stands. A new row gets Proposed.
+ */
+export function decisionRevert(change: DecisionChange): string | null {
+  const { from, to, editor } = change
+  if (from === to || to === null || !DECISION_HUMAN_ONLY.has(to) || editor === 'human') return null
+  return from ?? 'Proposed'
+}

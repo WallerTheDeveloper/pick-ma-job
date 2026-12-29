@@ -15,10 +15,14 @@
       "mcp__pmj-events__message_agent",
       "mcp__pmj-events__clear_context",
       "mcp__pmj-events__add_backlog",
+      "mcp__pmj-events__propose_decision",
       "mcp__plugin_telegram_telegram__*",
       "Bash(uv run *_bmad/scripts/*)",
       "Bash(uv run *.claude/skills/*)",
       "Bash(git rev-parse *)",
+      "Bash(git fetch origin master)",
+      "Bash(git show origin/master:*)",
+      "Bash(git log origin/master*)",
       "mcp__notion__API-get-user",
       "mcp__notion__API-get-users",
       "mcp__notion__API-get-self",
@@ -56,6 +60,7 @@
       "Bash(gh pr merge*)",
       "Bash(gh pr close*)",
       "Bash(gh auth*)",
+      "Bash(bun *app.ts token*)",
       "Bash(gh repo*)",
       "Bash(gh release*)",
       "Bash(gh secret*)",
@@ -65,7 +70,9 @@
       "Bash(gh api * -X*)",
       "Bash(gh api * --method*)",
       "Read(~/.config/pmj-agents/**)",
-      "Edit(~/.config/pmj-agents/**)"
+      "Edit(~/.config/pmj-agents/**)",
+      "Read(~/.claude/.credentials.json)",
+      "Edit(~/.claude/.credentials.json)"
     ]
   }
 }
