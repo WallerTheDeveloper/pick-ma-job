@@ -6,7 +6,7 @@
 #                                             MCP server and the pmj-events channel, create
 #                                             worktrees
 #   launch.sh set-token <name>                store an agent's bot token (input hidden)
-#   launch.sh set-github-token                store the machine account's GitHub token (hidden)
+#   launch.sh set-github-app <client-id> <key.pem>  store the agents' GitHub App and its private key
 #   launch.sh start [--hold] [--all] [name...] start the dispatcher, which starts agents when they
 #                                             are needed; or the named agents; --all: every agent
 #   launch.sh stop [name...]                  stop them (all by default)
@@ -59,6 +59,8 @@ ADD_DIR_PROMPT="Adding a new directory"
 DISPATCHER="dispatcher"
 DISPATCHER_DIR="$SCRIPT_DIR/dispatcher"
 GITHUB_DIR="$SCRIPT_DIR/github"
+# app.json, key.pem and token.json of the agents' GitHub App (github/app.ts).
+GITHUB_APP_DIR="$CONFIG_DIR/github-app"
 # Written by claude/hooks/activity.sh: "<busy|idle|started|cleared> <unix milliseconds>" per agent.
 ACTIVITY_DIR="$STATE_DIR/activity"
 # The agents' settings turn idle compaction off (2.1.290) and their hooks use Interrupt (2.1.335).
@@ -155,6 +157,7 @@ bot_state() {
 
 has_secret() { grep -q "^$1=." "$ENV_FILE" 2>/dev/null; }
 has_notion_token() { has_secret NOTION_TOKEN; }
+has_github_app() { [[ -s "$GITHUB_APP_DIR/app.json" && -s "$GITHUB_APP_DIR/key.pem" ]]; }
 
 # The pmj-events channel can start: its dependencies are installed and the secret exists.
 channel_ready() { [[ -f "$CHANNEL_SDK" && -s "$SECRET_FILE" ]]; }
@@ -355,50 +358,41 @@ cmd_setup() {
     ensure_worktree "$name"
   done
 
-  has_secret GH_TOKEN || say "No GH_TOKEN yet: run launch.sh set-github-token before workflow agents push."
+  has_github_app || say "No GitHub App yet: run launch.sh set-github-app before workflow agents push."
   say "Setup done. Next: launch.sh set-token <name> for each agent, then launch.sh start."
 }
 
-# Stores the machine account's classic token (public_repo) as GH_TOKEN in the secrets file,
-# for the dispatcher, the agents' gh (github/bin/gh) and git (github/git-credential.sh), and
-# makes it the commit author of the agents' clone.
-cmd_set_github_token() {
-  (($# == 0)) || die "usage: launch.sh set-github-token"
-  need gh git python3
-  local token who login id scopes url
-  read -rsp "GitHub token of the agents' machine account (classic, public_repo; input hidden): " token
-  printf '\n'
-  [[ "$token" =~ ^ghp_[A-Za-z0-9]{36,251}$ ]] || die "that does not look like a classic GitHub token (ghp_...)"
-
-  who="$(GH_TOKEN="$token" gh api user --jq '"\(.login) \(.id)"' 2>/dev/null)" \
-    || die "GitHub refused the token"
-  read -r login id <<<"$who"
-  [[ "$login" =~ ^[A-Za-z0-9-]+$ && "$id" =~ ^[0-9]+$ ]] || die "unexpected answer from GitHub: $who"
-  scopes="$(GH_TOKEN="$token" gh api -i user 2>/dev/null | tr -d '\r' | sed -n 's/^[Xx]-[Oo][Aa]uth-[Ss]copes: //p')"
-  grep -Eq '(^|[ ,])(public_repo|repo)($|[ ,])' <<<"$scopes" \
-    || die "the token needs the public_repo scope; it has: ${scopes:-none}"
+# Checks the agents' GitHub App with GitHub and stores it with its private key, for the
+# dispatcher, the agents' gh (github/bin/gh) and git (github/git-credential.sh), and makes it
+# the commit author of the agents' clone.
+cmd_set_github_app() {
+  (($# == 2)) || die "usage: launch.sh set-github-app <client-id> <private-key.pem>"
+  need git bun
+  local app="$1" key="$2" url repo out login id permissions
+  [[ "$app" =~ ^[A-Za-z0-9.]+$ ]] || die "'$app' does not look like a GitHub App's client ID"
+  [[ -f "$key" && -r "$key" ]] || die "cannot read the private key $key"
+  key="$(cd "$(dirname "$key")" && pwd)/$(basename "$key")"
+  url="$(git -C "$REPO" remote get-url origin)"
+  [[ "$url" =~ ^https://github\.com/([A-Za-z0-9._-]+/[A-Za-z0-9._-]+)$ ]] \
+    || die "origin is $url. Agents push over HTTPS with the App's token: set an https://github.com/ remote."
+  repo="${BASH_REMATCH[1]%.git}"
 
   mkdir -p "$CONFIG_DIR"
   chmod 700 "$CONFIG_DIR"
-  printf '%s\n' "$token" | (umask 077 && python3 -c '
-import os, sys
-path, token = sys.argv[1], sys.stdin.readline().strip()
-lines = []
-if os.path.exists(path):
-    with open(path, encoding="utf-8") as f:
-        lines = [line for line in f.read().splitlines() if not line.startswith("GH_TOKEN=")]
-with open(path + ".tmp", "w", encoding="utf-8") as f:
-    f.write("\n".join(lines + ["GH_TOKEN=" + token]) + "\n")
-os.chmod(path + ".tmp", 0o600)
-os.replace(path + ".tmp", path)
-' "$ENV_FILE")
+  out="$(cd "$GITHUB_DIR" && bun app.ts register --dir "$GITHUB_APP_DIR" --app "$app" --key "$key" \
+    --repo "$repo")" || die "the GitHub App was not stored"
+  read -r login id permissions <<<"$out"
+  [[ "$login" =~ ^[A-Za-z0-9-]+\[bot\]$ && "$id" =~ ^[0-9]+$ ]] || die "unexpected answer from github/app.ts: $out"
 
   git -C "$REPO" config user.name "$login"
   git -C "$REPO" config user.email "$id+$login@users.noreply.github.com"
-  url="$(git -C "$REPO" remote get-url origin)"
-  [[ "$url" == https://github.com/* ]] \
-    || say "Warning: origin is $url. Agents push over HTTPS with this token: set an https://github.com/ remote."
-  say "Stored GH_TOKEN for $login in $ENV_FILE (mode 600). Agents commit and push as $login."
+  say "Stored the GitHub App $login in $GITHUB_APP_DIR (mode 700). Agents commit, push and open PRs as $login."
+  say "Its permissions: $permissions"
+  if has_secret GH_TOKEN; then
+    sed -i '/^GH_TOKEN=/d' "$ENV_FILE"
+    say "Removed the old GH_TOKEN from $ENV_FILE. Revoke it on GitHub too."
+  fi
+  say "Delete $key: the agents use their own copy."
   say "Restart the dispatcher and the workflow agents to use it: launch.sh restart dispatcher sofia amelia-1 amelia-2"
 }
 
@@ -499,7 +493,7 @@ start_one() {
     # For claude/hooks/activity.sh.
     printf 'export PMJ_AGENT_NAME=%q PMJ_STATE_DIR=%q\n' "$name" "$STATE_DIR"
     if [[ "$github" == "yes" ]]; then
-      # gh finds the machine account's token through github/bin/gh, never in this environment.
+      # gh gets the GitHub App's token through github/bin/gh, never in this environment.
       printf 'export PMJ_CONFIG_DIR=%q\n' "$CONFIG_DIR"
       printf 'PMJ_GH="$(command -v gh || true)"\nexport PMJ_GH\n'
       printf 'export PATH=%q:"$PATH"\n' "$GITHUB_DIR/bin"
@@ -534,8 +528,8 @@ start_dispatcher() {
     return
   fi
   [[ "$state" == "dead" ]] && tmux kill-window -t "$(window_target "$DISPATCHER")"
-  if ! has_secret NOTION_TOKEN || ! has_secret GH_TOKEN || [[ ! -s "$SECRET_FILE" ]]; then
-    say "$DISPATCHER: skipped, needs NOTION_TOKEN and GH_TOKEN in $ENV_FILE and launch.sh setup"
+  if ! has_secret NOTION_TOKEN || ! has_github_app || [[ ! -s "$SECRET_FILE" ]]; then
+    say "$DISPATCHER: skipped, needs NOTION_TOKEN in $ENV_FILE, launch.sh set-github-app and launch.sh setup"
     return
   fi
   mkdir -p "$STATE_DIR"
@@ -710,7 +704,7 @@ main() {
   case "$cmd" in
     setup) cmd_setup "$@" ;;
     set-token) cmd_set_token "$@" ;;
-    set-github-token) cmd_set_github_token "$@" ;;
+    set-github-app) cmd_set_github_app "$@" ;;
     start) cmd_start "$@" ;;
     stop) cmd_stop "$@" ;;
     restart) cmd_restart "$@" ;;

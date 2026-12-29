@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
-import { GitHub, GITHUB_API_VERSION, humanFeedback, type Feedback } from '../src/github.ts'
+import { GITHUB_API_VERSION } from '../../github/app.ts'
+import { GitHub, humanFeedback, type Feedback } from '../src/github.ts'
 import { Notion, NOTION_VERSION, parsePage } from '../src/notion.ts'
 
 type Call = { url: string; method: string; headers: Record<string, string>; body: unknown }
@@ -122,6 +123,8 @@ describe('Notion', () => {
 })
 
 describe('GitHub', () => {
+  const auth = { login: 'pmj-agents[bot]', token: async () => 'tok' }
+
   test('pullForBranch asks for the head branch and returns the newest PR', async () => {
     const { fetch, calls } = fakeFetch(() => ({
       json: [
@@ -129,7 +132,7 @@ describe('GitHub', () => {
         { number: 9, state: 'open', merged_at: null, html_url: 'u9', base: { ref: 'release/v2.0.0' } },
       ],
     }))
-    const gh = new GitHub('tok', 'Owner', 'repo', fetch, 'https://g')
+    const gh = new GitHub(auth, 'Owner', 'repo', fetch, 'https://g')
     expect(await gh.pullForBranch('agent/pmj-3-hero')).toEqual({ number: 9, state: 'open', merged: false, url: 'u9', base: 'release/v2.0.0' })
     expect(calls[0]!.url).toBe('https://g/repos/Owner/repo/pulls?state=all&head=Owner%3Aagent%2Fpmj-3-hero&per_page=10')
     expect(calls[0]!.headers['x-github-api-version']).toBe(GITHUB_API_VERSION)
@@ -138,7 +141,7 @@ describe('GitHub', () => {
 
   test('pullForBranch returns null without a PR', async () => {
     const { fetch } = fakeFetch(() => ({ json: [] }))
-    expect(await new GitHub('t', 'o', 'r', fetch, 'https://g').pullForBranch('agent/pmj-1-x')).toBeNull()
+    expect(await new GitHub(auth, 'o', 'r', fetch, 'https://g').pullForBranch('agent/pmj-1-x')).toBeNull()
   })
 
   test('feedback reads comments, reviews and review comments, all pages', async () => {
@@ -152,14 +155,14 @@ describe('GitHub', () => {
       if (call.url.includes('/pulls/5/reviews')) return { json: [{ id: 7, user, author_association: 'OWNER', body: '', state: 'CHANGES_REQUESTED' }] }
       return { json: [{ id: 8, user, author_association: 'OWNER', body: 'fix', path: 'a.ts', line: 3 }] }
     })
-    const items = await new GitHub('t', 'o', 'r', fetch, 'https://g').feedback(5)
+    const items = await new GitHub(auth, 'o', 'r', fetch, 'https://g').feedback(5)
     expect(items).toHaveLength(103)
     expect(items.find((i) => i.key === 'r7')?.state).toBe('CHANGES_REQUESTED')
     expect(items.find((i) => i.key === 'rc8')?.body).toBe('a.ts:3: fix')
     expect(calls.filter((c) => c.url.includes('/issues/5/comments'))).toHaveLength(2)
   })
 
-  test('humanFeedback keeps only people who can write to the repo, not the machine account', () => {
+  test('humanFeedback keeps only people who can write to the repo, not the agents', () => {
     const item = (overrides: Partial<Feedback>): Feedback => ({
       key: 'c1',
       author: 'human',
@@ -172,7 +175,7 @@ describe('GitHub', () => {
     })
     const items = [
       item({ key: 'c1' }),
-      item({ key: 'c2', author: 'PMJ-Bot' }),
+      item({ key: 'c2', author: 'PMJ-Agents[bot]' }),
       item({ key: 'c3', authorType: 'Bot', author: 'ci[bot]' }),
       item({ key: 'c4', association: 'NONE', author: 'stranger' }),
       item({ key: 'r5', body: '', state: 'APPROVED' }),
@@ -180,7 +183,7 @@ describe('GitHub', () => {
       item({ key: 'r7', state: 'PENDING' }),
       item({ key: 'c8', author: 'teammate', association: 'COLLABORATOR' }),
     ]
-    expect(humanFeedback(items, 'pmj-bot').map((i) => i.key)).toEqual(['c1', 'r6', 'c8'])
-    expect(humanFeedback(items, 'pmj-bot', ['human']).map((i) => i.key)).toEqual(['c1', 'r6'])
+    expect(humanFeedback(items, 'pmj-agents[bot]').map((i) => i.key)).toEqual(['c1', 'r6', 'c8'])
+    expect(humanFeedback(items, 'pmj-agents[bot]', ['human']).map((i) => i.key)).toEqual(['c1', 'r6'])
   })
 })

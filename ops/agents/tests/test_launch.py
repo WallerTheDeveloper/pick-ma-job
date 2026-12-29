@@ -83,14 +83,21 @@ wait
 """
 
 
-# Answers like GitHub for a token that starts with ghp_: the user, and the token's scopes.
+# Like `bun app.ts register`: stores the App in --dir and prints its account. `bun app.ts token`
+# prints a token. Any other use of bun does nothing.
+FAKE_APP_BUN = """#!/usr/bin/env bash
+[[ "$1" == app.ts ]] || exit 0
+[[ -f app.ts ]] || { echo "not run from ops/agents/github" >&2; exit 1; }
+printf '%s\\n' "$*" >>"$FAKE_STATE/bun-app"
+if [[ "$2" == token ]]; then [[ -s "$4/app.json" ]] && echo ghs_test; exit; fi
+[[ -e "$FAKE_STATE/bad-app" ]] && { echo "github app: refused" >&2; exit 1; }
+mkdir -p "$4"
+echo '{}' >"$4/app.json"
+cp "$8" "$4/key.pem"
+echo "pmj-app[bot] 4242 contents:write,pull_requests:write"
+"""
+
 FAKE_GH = """#!/usr/bin/env bash
-[[ "$GH_TOKEN" == ghp_* ]] || { echo "HTTP 401" >&2; exit 1; }
-if [[ "$1 $2" == "api user" ]]; then echo "pmj-bot 4242"; exit 0; fi
-if [[ "$1 $2 $3" == "api -i user" ]]; then
-  printf 'HTTP/2.0 200 OK\\r\\nX-Oauth-Scopes: %s\\r\\n\\r\\n{}\\n' "${FAKE_SCOPES-public_repo}"
-  exit 0
-fi
 printf 'token=%s args=%s\\n' "$GH_TOKEN" "$*"
 """
 
@@ -122,8 +129,8 @@ def world(tmp_path: Path) -> Iterator[dict[str, object]]:
 
     (bin_dir / "claude").write_text(FAKE_CLAUDE, encoding="utf-8")
     (bin_dir / "gh").write_text(FAKE_GH, encoding="utf-8")
-    for tool in ("bun", "uv"):
-        (bin_dir / tool).write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+    (bin_dir / "bun").write_text(FAKE_APP_BUN, encoding="utf-8")
+    (bin_dir / "uv").write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
     for tool in bin_dir.iterdir():
         tool.chmod(0o755)
 
@@ -272,7 +279,7 @@ def test_start_without_names_starts_only_the_dispatcher_and_all_starts_every_age
     launch(world, "set-token", "lead", stdin="123456:AAH-abc_def\n")
 
     out = launch(world, "start")
-    assert "dispatcher: skipped, needs NOTION_TOKEN and GH_TOKEN" in out
+    assert "dispatcher: skipped, needs NOTION_TOKEN" in out and "set-github-app" in out
     assert "lead: started" not in out
     assert "lead       none" in launch(world, "status")
 
@@ -493,7 +500,7 @@ def test_a_worktree_on_its_own_pushed_branch_stays_there(world: dict[str, object
 
 
 CHANNEL_SDK = Path("ops/agents/channel/node_modules/@modelcontextprotocol/sdk/package.json")
-TOKEN = "ghp_" + "a" * 36
+CLIENT_ID = "Iv23liABCdef"
 
 
 def test_setup_creates_the_events_secret_and_the_credential_helper(world: dict[str, object]) -> None:
@@ -503,7 +510,7 @@ def test_setup_creates_the_events_secret_and_the_credential_helper(world: dict[s
 
     out = launch(world, "setup", "--telegram-user-id", "1")
     assert "pmj-events channel installed" in out
-    assert "No GH_TOKEN yet" in out
+    assert "No GitHub App yet" in out
     secret = home / ".config/pmj-agents/events-secret"
     assert oct(secret.stat().st_mode & 0o777) == "0o600"
     value = secret.read_text().strip()
@@ -640,14 +647,19 @@ def test_the_dispatcher_runs_in_its_own_window_and_restarts(world: dict[str, obj
     config = home / ".config" / "pmj-agents"
 
     out = launch(world, "start", "dispatcher")
-    assert "dispatcher: skipped, needs NOTION_TOKEN and GH_TOKEN" in out
+    assert "dispatcher: skipped, needs NOTION_TOKEN" in out and "set-github-app" in out
 
-    (config / ".env").write_text(f"NOTION_TOKEN=ntn_test\nGH_TOKEN={TOKEN}\n", encoding="utf-8")
+    (config / ".env").write_text("NOTION_TOKEN=ntn_test\n", encoding="utf-8")
+    assert "dispatcher: skipped" in launch(world, "start", "dispatcher")
+    app = config / "github-app"
+    app.mkdir()
+    (app / "app.json").write_text("{}", encoding="utf-8")
+    (app / "key.pem").write_text("KEY", encoding="utf-8")
     out = launch(world, "start", "dispatcher")
     assert "dispatcher: started" in out
     script = (config / "run" / "dispatcher.sh").read_text()
     assert "bun src/main.ts" in script and "PMJ_ROSTER=" in script
-    assert TOKEN not in script
+    assert "ntn_test" not in script
     # The fake bun exits at once, so the loop logs the exit and waits to restart.
     log = home / ".local/state/pmj-agents/dispatcher.log"
     assert wait_for(lambda: log.exists() and "pmj-dispatcher exited with 0" in log.read_text())
@@ -656,73 +668,111 @@ def test_the_dispatcher_runs_in_its_own_window_and_restarts(world: dict[str, obj
     assert "dispatcher: stopped" in launch(world, "stop", "dispatcher")
 
 
-def test_set_github_token_stores_it_once_and_sets_the_commit_author(world: dict[str, object]) -> None:
+def test_set_github_app_stores_it_and_sets_the_commit_author(world: dict[str, object], tmp_path: Path) -> None:
     home: Path = world["home"]  # type: ignore[assignment]
+    state: Path = world["state"]  # type: ignore[assignment]
     repo: Path = world["repo"]  # type: ignore[assignment]
     env: dict[str, str] = world["env"]  # type: ignore[assignment]
     launch(world, "setup", "--telegram-user-id", "1")
-    env_file = home / ".config/pmj-agents/.env"
+    run(["git", "-C", str(repo), "remote", "set-url", "origin", "https://github.com/Owner/pick-ma-job.git"], env)
+    config = home / ".config/pmj-agents"
+    env_file = config / ".env"
     env_file.write_text("NOTION_TOKEN=ntn_test\nGH_TOKEN=ghp_old\n", encoding="utf-8")
+    env_file.chmod(0o600)
+    key = tmp_path / "my app.private-key.pem"
+    key.write_text("KEY", encoding="utf-8")
 
-    out = launch(world, "set-github-token", stdin=TOKEN + "\n")
-    assert "Stored GH_TOKEN for pmj-bot" in out
-    assert env_file.read_text() == f"NOTION_TOKEN=ntn_test\nGH_TOKEN={TOKEN}\n"
+    out = launch(world, "set-github-app", CLIENT_ID, str(key))
+    app = config / "github-app"
+    assert (state / "bun-app").read_text().splitlines() == [
+        f"app.ts register --dir {app} --app {CLIENT_ID} --key {key} --repo Owner/pick-ma-job"
+    ]
+    assert "Stored the GitHub App pmj-app[bot]" in out and "contents:write,pull_requests:write" in out
+    assert f"Delete {key}" in out and "KEY" not in out
+    assert run(["git", "-C", str(repo), "config", "user.name"], env).strip() == "pmj-app[bot]"
+    assert run(["git", "-C", str(repo), "config", "user.email"], env).strip() == "4242+pmj-app[bot]@users.noreply.github.com"
+
+    # The old machine account's token is gone; the other secrets stay.
+    assert "Removed the old GH_TOKEN" in out and "ghp_old" not in out
+    assert env_file.read_text() == "NOTION_TOKEN=ntn_test\n"
     assert oct(env_file.stat().st_mode & 0o777) == "0o600"
-    assert run(["git", "-C", str(repo), "config", "user.name"], env).strip() == "pmj-bot"
-    assert run(["git", "-C", str(repo), "config", "user.email"], env).strip() == "4242+pmj-bot@users.noreply.github.com"
-    assert TOKEN not in out
 
 
 @pytest.mark.parametrize(
-    "token, scopes, message",
+    "case, message",
     [
-        ("github_pat_abc", "public_repo", "classic GitHub token"),
-        (TOKEN, "read:user, gist", "needs the public_repo scope"),
+        ("client id", "does not look like a GitHub App's client ID"),
+        ("key", "cannot read the private key"),
+        ("remote", "set an https://github.com/ remote"),
+        ("refused", "the GitHub App was not stored"),
     ],
 )
-def test_set_github_token_refuses_bad_tokens(world: dict[str, object], token: str, scopes: str, message: str) -> None:
+def test_set_github_app_refuses(world: dict[str, object], tmp_path: Path, case: str, message: str) -> None:
+    repo: Path = world["repo"]  # type: ignore[assignment]
+    env: dict[str, str] = world["env"]  # type: ignore[assignment]
     launch(world, "setup", "--telegram-user-id", "1")
-    env = dict(world["env"])  # type: ignore[arg-type]
-    env["FAKE_SCOPES"] = scopes
+    if case != "remote":
+        run(["git", "-C", str(repo), "remote", "set-url", "origin", "https://github.com/Owner/pick-ma-job"], env)
+    if case == "refused":
+        (world["state"] / "bad-app").touch()  # type: ignore[operator]
+    key = tmp_path / "key.pem"
+    if case != "key":
+        key.write_text("KEY", encoding="utf-8")
+    client_id = "not an id" if case == "client id" else CLIENT_ID
     result = subprocess.run(
-        ["bash", str(world["launch"]), "set-github-token"], env=env, input=token + "\n", text=True, capture_output=True
+        ["bash", str(world["launch"]), "set-github-app", client_id, str(key)], env=env, text=True, capture_output=True
     )
     assert result.returncode == 1
     assert message in result.stderr
+    name = subprocess.run(["git", "-C", str(repo), "config", "--local", "user.name"], env=env, capture_output=True)
+    assert name.returncode == 1  # not set
 
 
-def test_git_credential_helper_answers_only_github_https(tmp_path: Path) -> None:
+@pytest.fixture
+def app_env(tmp_path: Path) -> dict[str, str]:
+    """A fake bun and gh, and a config folder without a GitHub App."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    for name, text in (("bun", FAKE_APP_BUN), ("real-gh", FAKE_GH)):
+        (bin_dir / name).write_text(text, encoding="utf-8")
+        (bin_dir / name).chmod(0o755)
+    return {
+        "PATH": f"{bin_dir}:{os.environ['PATH']}", "HOME": str(tmp_path), "PMJ_CONFIG_DIR": str(tmp_path),
+        "FAKE_STATE": str(tmp_path), "PMJ_GH": str(bin_dir / "real-gh"),
+    }
+
+
+def store_app(tmp_path: Path) -> None:
+    (tmp_path / "github-app").mkdir()
+    (tmp_path / "github-app" / "app.json").write_text("{}", encoding="utf-8")
+
+
+def test_git_credential_helper_answers_only_github_https(tmp_path: Path, app_env: dict[str, str]) -> None:
     helper = AGENTS_DIR / "github" / "git-credential.sh"
-    (tmp_path / ".env").write_text(f"OTHER=1\nGH_TOKEN={TOKEN}\n", encoding="utf-8")
-    env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "PMJ_CONFIG_DIR": str(tmp_path)}
 
     def ask(action: str, request: str) -> str:
-        return run(["bash", str(helper), action], env, stdin=request)
+        return run(["bash", str(helper), action], app_env, stdin=request)
 
-    assert ask("get", "protocol=https\nhost=github.com\n\n") == f"username=x-access-token\npassword={TOKEN}\n"
+    assert ask("get", "protocol=https\nhost=github.com\n\n") == ""
+    store_app(tmp_path)
+    assert ask("get", "protocol=https\nhost=github.com\n\n") == "username=x-access-token\npassword=ghs_test\n"
     assert ask("get", "protocol=https\nhost=gitlab.com\n\n") == ""
     assert ask("get", "protocol=http\nhost=github.com\n\n") == ""
     assert ask("store", "protocol=https\nhost=github.com\npassword=x\n\n") == ""
-    (tmp_path / ".env").write_text("OTHER=1\n", encoding="utf-8")
-    assert ask("get", "protocol=https\nhost=github.com\n\n") == ""
 
 
-def test_gh_wrapper_passes_the_token_to_the_real_gh_only(tmp_path: Path) -> None:
+def test_gh_wrapper_passes_the_token_to_the_real_gh_only(tmp_path: Path, app_env: dict[str, str]) -> None:
     wrapper = AGENTS_DIR / "github" / "bin" / "gh"
-    real = tmp_path / "real-gh"
-    real.write_text(FAKE_GH, encoding="utf-8")
-    real.chmod(0o755)
-    env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "PMJ_CONFIG_DIR": str(tmp_path)}
 
-    result = subprocess.run(["bash", str(wrapper), "pr", "view"], env=env, text=True, capture_output=True)
+    def gh(env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(["bash", str(wrapper), "pr", "view", "3"], env=env, text=True, capture_output=True)
+
+    result = gh({**app_env, "PMJ_GH": ""})
     assert result.returncode == 1 and "PMJ_GH" in result.stderr
-
-    env["PMJ_GH"] = str(real)
-    result = subprocess.run(["bash", str(wrapper), "pr", "view"], env=env, text=True, capture_output=True)
-    assert result.returncode == 1 and "no GH_TOKEN" in result.stderr
-
-    (tmp_path / ".env").write_text(f"GH_TOKEN={TOKEN}\n", encoding="utf-8")
-    assert run(["bash", str(wrapper), "pr", "view", "3"], env) == f"token={TOKEN} args=pr view 3\n"
+    result = gh(app_env)
+    assert result.returncode == 1 and "no GitHub App token" in result.stderr
+    store_app(tmp_path)
+    assert gh(app_env).stdout == "token=ghs_test args=pr view 3\n"
 
 
 def test_an_untrusted_slot_folder_is_reported_not_answered(world: dict[str, object]) -> None:

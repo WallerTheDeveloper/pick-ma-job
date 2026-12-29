@@ -178,7 +178,7 @@ class World {
         },
       },
       github: {
-        login: async () => 'pmj-bot',
+        login: () => 'pmj-agents[bot]',
         pullForBranch: async (branch) => this.pulls.get(branch) ?? null,
         feedback: async (pr) => this.feedback.get(pr) ?? [],
       },
@@ -478,8 +478,8 @@ describe('GitHub', () => {
   const item = (key: string, author = 'human', body = 'please rename'): Feedback => ({
     key,
     author,
-    authorType: 'User',
-    association: author === 'pmj-bot' ? 'COLLABORATOR' : 'OWNER',
+    authorType: author === 'human' ? 'User' : 'Bot',
+    association: author === 'human' ? 'OWNER' : 'NONE',
     body,
     url: `u-${key}`,
     state: null,
@@ -491,10 +491,10 @@ describe('GitHub', () => {
     await dispatcher.tick()
   }
 
-  test("the human's new comments go to the owner once; the machine account's do not", async () => {
+  test("the human's new comments go to the owner once; the agents' own do not", async () => {
     await started()
     world.pulls.set('agent/pmj-1-ticket-1', pr())
-    world.feedback.set(12, [item('c1'), item('c2', 'pmj-bot')])
+    world.feedback.set(12, [item('c1'), item('c2', 'pmj-agents[bot]')])
     await dispatcher.tick()
     expect(world.events('amelia-1').at(-1)).toEqual({
       type: 'pr_comment',
@@ -508,7 +508,7 @@ describe('GitHub', () => {
     await dispatcher.tick()
     expect(world.events('amelia-1').filter((e) => e.type === 'pr_comment')).toHaveLength(1)
 
-    world.feedback.set(12, [item('c1'), item('c2', 'pmj-bot'), item('rc3', 'human', 'and here')])
+    world.feedback.set(12, [item('c1'), item('c2', 'pmj-agents[bot]'), item('rc3', 'human', 'and here')])
     await dispatcher.tick()
     const last = world.events('amelia-1').at(-1)!
     expect(last.text).toContain('and here')

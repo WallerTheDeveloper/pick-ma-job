@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# `gh` for workflow agents: runs the real gh (PMJ_GH, set by launch.sh) with the machine
-# account's token from the secrets file. The token is in this process's environment only,
-# not in the agent session's.
+# `gh` for workflow agents: runs the real gh (PMJ_GH, set by launch.sh) with a one-hour token
+# of the agents' GitHub App. The token is in this process's environment only, not in the
+# agent session's.
 set -euo pipefail
 
 real="${PMJ_GH:-}"
@@ -9,10 +9,11 @@ if [[ -z "$real" || ! -x "$real" ]]; then
   printf 'gh: PMJ_GH does not name the gh binary; start the agent with launch.sh\n' >&2
   exit 1
 fi
-env_file="${PMJ_CONFIG_DIR:-$HOME/.config/pmj-agents}/.env"
-token="$(sed -n 's/^GH_TOKEN=//p' "$env_file" 2>/dev/null | tail -n 1 || true)"
-if [[ -z "$token" ]]; then
-  printf 'gh: no GH_TOKEN in %s; ask your human to run launch.sh set-github-token\n' "$env_file" >&2
+dir="${PMJ_CONFIG_DIR:-$HOME/.config/pmj-agents}/github-app"
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# From here, so bun doesn't load a .env or bunfig.toml of the agent's worktree.
+if ! token="$(cd "$here" && bun app.ts token --dir "$dir")" || [[ -z "$token" ]]; then
+  printf 'gh: no GitHub App token (see above); ask your human to check launch.sh set-github-app\n' >&2
   exit 1
 fi
 GH_TOKEN="$token" exec "$real" "$@"

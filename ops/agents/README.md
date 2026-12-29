@@ -18,7 +18,7 @@ Step 1, in place: the agents chat, read and research. Step 2 adds the ticket wor
 
 The roster is `agents.toml`. Every agent follows `prompts/team-rules.md`, with `prompts/rules-workflow.md` or `prompts/rules-readonly.md` for its role. Its permission rules are `claude/agent-settings.json` plus `claude/role-workflow.json` or `claude/role-readonly.json`, merged into one file at each start.
 
-`channel/` holds the pmj-events channel, which brings the dispatcher's events into each session and lets agents message each other with `message_agent`. See `channel/README.md`. `github/` holds the `gh` wrapper and git credential helper that give workflow agents the machine account's token.
+`channel/` holds the pmj-events channel, which brings the dispatcher's events into each session and lets agents message each other with `message_agent`. See `channel/README.md`. `github/` holds the agents' GitHub App client (`app.ts`), and the `gh` wrapper and git credential helper that give workflow agents its tokens. See "GitHub App" below.
 
 ## Where things live (in WSL, user `pmj`)
 
@@ -30,7 +30,8 @@ The roster is `agents.toml`. Every agent follows `prompts/team-rules.md`, with `
 | `~/.config/pmj-agents/telegram-user-id` | The human's numeric Telegram user ID: the only account the bots accept. |
 | `~/.config/pmj-agents/telegram/<name>/` | The agent's bot token (`.env`), allowlist (`access.json`) and `bot.pid`. Mode 700, and 600 for files. |
 | `~/.config/pmj-agents/run/` | Each agent's rendered rules, merged settings, start script and MCP config (Notion tools, pmj-events), and the dispatcher's start script. |
-| `~/.config/pmj-agents/.env` | Shared secrets: `NOTION_TOKEN`, and `GH_TOKEN` (the machine account's token) for the dispatcher, the workflow agents' `gh` and git pushes. Mode 600. |
+| `~/.config/pmj-agents/.env` | Shared secrets: `NOTION_TOKEN`. Mode 600. |
+| `~/.config/pmj-agents/github-app/` | The agents' GitHub App: `app.json` (client ID, installation, account name), `key.pem` (its private key) and `token.json` (the current one-hour token), for the dispatcher, the workflow agents' `gh` and git pushes. Mode 700, and 600 for files. |
 | `~/.config/pmj-agents/events-secret` | The secret the dispatcher and the agents' channels share. `launch.sh setup` creates it. Mode 600. |
 | `~/.local/state/pmj-agents/state.json` | The dispatcher's state: queue, slot assignments, undelivered events. Mode 600. |
 | `~/.local/state/pmj-agents/dispatcher.log` | The dispatcher's log. |
@@ -63,7 +64,7 @@ No secret is stored in the repo.
      ```
      If Ubuntu's `gh` is already installed, the same commands replace it with GitHub's current version.
    - Check that all of them work in a login shell: `bash -lc 'git --version; tmux -V; bun -v; uv --version; claude --version; gh --version'`.
-6. Clone the repo over HTTPS: `git clone https://github.com/WallerTheDeveloper/pick-ma-job.git ~/pmj/repo`. It is public, so cloning needs no credentials. Workflow agents push with the machine account's token (step 13 below).
+6. Clone the repo over HTTPS: `git clone https://github.com/WallerTheDeveloper/pick-ma-job.git ~/pmj/repo`. It is public, so cloning needs no credentials. Workflow agents push as the agents' GitHub App (step 13 below).
 7. Run `cd ~/pmj/repo && claude` once. Sign in with the Claude Pro account, accept the folder trust prompt, then exit. Claude Code keys a worktree's trust on the main checkout, so this one prompt covers every agent's worktree.
    After `launch.sh setup` (step 10) has created `~/pmj/slots`, do the same there once: `cd ~/pmj/slots && claude`, choose **Yes, I trust this folder**, then `/exit`. Workflow agents add their ticket folder `~/pmj/slots/<name>` with `--add-dir`. Without this trust, Claude Code asks "Adding a new directory" at every start of Sofia and the Amelias, before the development channels prompt, with **No, exit** preselected. Trust given by starting Claude Code in a folder lasts and covers everything below it. The launcher reports that prompt and doesn't answer it.
 
@@ -75,9 +76,9 @@ No secret is stored in the repo.
 10. `~/pmj/repo/ops/agents/launch.sh setup`. It asks for your Telegram user ID, installs the Telegram channel plugin (on only in agent sessions), Figma's plugin (on only for Sally), Notion's MCP server and the pmj-events channel, creates the events secret, sets the pre-push hook and credential helper, and creates the worktrees.
 11. For each agent, run `launch.sh set-token <name>` and paste its token. Input is hidden. This also writes an allowlist with only your user ID, so no pairing step is needed.
 12. In Telegram, open each bot and press **Start** once. A bot can't send the first message to someone who never started it.
-13. **GitHub (workflow agents and the dispatcher):** with the machine account invited to the repo with Write access, create a classic token with only the `public_repo` scope while signed in as that account, then run `launch.sh set-github-token` and paste it. Input is hidden. It checks the token with GitHub, stores it as `GH_TOKEN`, and makes the machine account the commit author in `~/pmj/repo`. Fine-grained tokens can't act on a repo where the account is only a collaborator.
+13. **GitHub (workflow agents and the dispatcher):** register the agents' GitHub App and store it with `launch.sh set-github-app`: see "GitHub App" below.
 14. **Notion:** see "Notion" below.
-15. `launch.sh start`. It starts the dispatcher, if `NOTION_TOKEN` and `GH_TOKEN` are set. Agents start when they are needed (see "Saving Claude usage"): write to any bot and that agent answers in about a minute. `launch.sh start --all` starts every agent at once. `launch.sh status` shows each window and whether its bot and channel are up. Then sign Sally in to Figma once: see "Figma" below.
+15. `launch.sh start`. It starts the dispatcher, if `NOTION_TOKEN` and the GitHub App are stored. Agents start when they are needed (see "Saving Claude usage"): write to any bot and that agent answers in about a minute. `launch.sh start --all` starts every agent at once. `launch.sh status` shows each window and whether its bot and channel are up. Then sign Sally in to Figma once: see "Figma" below.
 
 **Autostart after reboot**
 16. In Windows, open PowerShell as yourself (not as administrator) and create a logon task:
@@ -149,6 +150,33 @@ Agents with `github = true` in `agents.toml` (Sofia and both Amelias) follow `.c
 - **Sofia's plan branch** stays checked out across restarts while it exists on GitHub. Delete it on GitHub after its PR is merged, and her next start returns her worktree to `master`.
 - **Dispatcher.** `dispatcher/` polls Notion and GitHub every 60 seconds, starts Approved tickets on a free Amelia once their dependencies are Done and their Touches are free, and sends the other ticket events. It reverts Approved, Changes Requested and Not Approved After PR when anyone but the human sets them. See `dispatcher/README.md`.
 
+## GitHub App
+
+The dispatcher and the workflow agents use GitHub as a private GitHub App, not as a person or a machine account (D-159). Commits, pushes, PRs and PR comments show the App's account, `<app name>[bot]`. The App belongs to the human's GitHub account and is installed only on this repo. It replaced the machine account `pmj-agents`.
+
+How it works: `github/app.ts` signs in with the App's private key and gets an installation token, which GitHub ends after one hour ([GitHub](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/authenticating-as-a-github-app-installation)). It limits each token to this repo, keeps the current one in `token.json`, and replaces it five minutes before it ends. No long-lived GitHub token is stored.
+
+One-time setup, signed in to GitHub as the owner of the repo:
+1. Open https://github.com/settings/apps/new and fill in:
+   - **GitHub App name:** for example `Pick Ma Job agents`. The name must be free on all of GitHub and can't be another account's name, so `pmj-agents` doesn't work. PRs show it in lower case with hyphens.
+   - **Homepage URL:** `https://github.com/WallerTheDeveloper/pick-ma-job`.
+   - **Webhook:** clear **Active**. The dispatcher polls, so nothing receives webhooks.
+   - **Repository permissions:** **Contents** and **Pull requests**: Read and write. **Checks** and **Commit statuses**: Read-only, for `gh pr checks`. GitHub adds **Metadata**: Read-only by itself. Leave everything else at No access.
+   - **Where can this GitHub App be installed?** Only on this account.
+2. Click **Create GitHub App**. On its page, copy the **Client ID**, and under **Private keys** click **Generate a private key**. The browser downloads a `.pem` file.
+3. In the App's left menu, open **Install App**, click **Install**, choose **Only select repositories** and pick `pick-ma-job`.
+4. In WSL as `pmj`, run the command below with your client ID and the downloaded file. Windows folders are under `/mnt/c`:
+   ```
+   ~/pmj/repo/ops/agents/launch.sh set-github-app <client-id> '/mnt/c/Users/<you>/Downloads/<app>.private-key.pem'
+   ```
+   It checks the key, the installation and the permissions with GitHub, copies the key, makes the App the commit author in `~/pmj/repo`, and removes the machine account's old `GH_TOKEN`.
+5. Delete the downloaded `.pem` file, then run `launch.sh restart dispatcher sofia amelia-1 amelia-2`.
+
+- **Change its permissions:** save them on the App's page, accept them on the installation (https://github.com/settings/installations), then run `launch.sh set-github-app` again.
+- **Replace the key:** generate a new one on the App's page, run `launch.sh set-github-app` with it, then delete the old key there.
+- **Stop all access at once:** on https://github.com/settings/installations, open the App and click **Suspend**.
+- The App has no Workflows permission, so GitHub refuses a push that changes `.github/workflows/`.
+
 ## Notion
 
 Agents with `notion = true` in `agents.toml` (every agent but the lead) get Notion's MCP server as the tools `mcp__notion__*`. They read the Decisions database and the Knowledge pages with them, so every agent, the project's Claude threads and the human share one copy of each decision and document (D-139, D-144). It acts as the internal integration "PMJ agents", never as a person, so the dispatcher can tell agent edits from the human's. `notion-mcp/` pins the server version; `launch.sh setup` installs it, and `notion-mcp/run.sh` starts it with the token read from `~/.config/pmj-agents/.env`, so no Claude Code config file holds the token.
@@ -183,7 +211,7 @@ Claude Code stores the sign-in in `~/.claude/.credentials.json` and refreshes it
 
 ## Cost (ESTIMATE)
 
-There are no new subscriptions: Telegram bots, BMAD, tmux and Figma's plugin are free, and the agents use the Claude Pro plan that's already paid, so this costs $0 a month. Idle sessions use no Claude usage, and a start costs none: the first turn happens only when a message or an event arrives.
+There are no new subscriptions: Telegram bots, the GitHub App, BMAD, tmux and Figma's plugin are free, and the agents use the Claude Pro plan that's already paid, so this costs $0 a month. Idle sessions use no Claude usage, and a start costs none: the first turn happens only when a message or an event arrives.
 
 Claude usage, from the `/usage` screen of 2026-12-17 (FACT, from the human): 52% of the week used by day 3; by skill, `bmad-agent-dev` 12%, `bmad-agent-po` 7%, `bmad-agent-ux-designer` 5%, and `bmad-tea`, `bmad-agent-architect`, `bmad-agent-analyst`, `bmad-agent-pm` and `bmad-toolsmith` 4% each.
 - **Models (ESTIMATE).** Assumes Pro counts usage in proportion to API price, which Anthropic doesn't publish. The skills moved to Sonnet (po, ux, tea, analyst, pm) add up to 7 + 5 + 4 × 3 = 24% of the week; at half the price per token that becomes 12%, so the week's usage falls by about 12 points, plus the lead's share, which `/usage` doesn't list by skill.

@@ -45,10 +45,11 @@ export type DispatcherConfig = Roster & {
   agentsDir: string
   stateFile: string
   notionToken: string
-  githubToken: string
+  /** The agents' GitHub App: app.json, key.pem and token.json (../../github/app.ts). */
+  githubAppDir: string
   /** Empty: every Notion person counts as the human. */
   humanNotionIds: string[]
-  /** Empty: every repo owner, member or collaborator except the machine account counts. */
+  /** Empty: every repo owner, member or collaborator except the agents counts. */
   humanGithubLogins: string[]
   secret: string
   owner: string
@@ -229,9 +230,7 @@ export function loadConfig(env: Record<string, string | undefined>, io: ConfigIo
   const configDir = env.PMJ_CONFIG_DIR || join(home, '.config', 'pmj-agents')
   const secrets = parseEnvFile(readPrivate(io, join(configDir, '.env'), 'the secrets file'))
   const notionToken = secrets.NOTION_TOKEN ?? ''
-  const githubToken = secrets.GH_TOKEN ?? ''
   if (!notionToken) throw new ConfigError(`no NOTION_TOKEN in ${join(configDir, '.env')}`)
-  if (!githubToken) throw new ConfigError(`no GH_TOKEN in ${join(configDir, '.env')}`)
 
   const secretPath = env.PMJ_EVENTS_SECRET_FILE || join(configDir, 'events-secret')
   const secret = readPrivate(io, secretPath, 'the events secret file').trim()
@@ -267,7 +266,7 @@ export function loadConfig(env: Record<string, string | undefined>, io: ConfigIo
     agentsDir: env.PMJ_AGENTS_DIR || join(home, 'pmj', 'agents'),
     stateFile: join(stateDir, 'state.json'),
     notionToken,
-    githubToken,
+    githubAppDir: join(configDir, 'github-app'),
     humanNotionIds: list(secrets.NOTION_HUMAN_USER_IDS),
     humanGithubLogins: list(secrets.GITHUB_HUMAN_LOGINS).map((login) => login.toLowerCase()),
     secret,

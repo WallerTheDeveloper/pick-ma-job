@@ -60,6 +60,7 @@
       "Bash(gh pr merge*)",
       "Bash(gh pr close*)",
       "Bash(gh auth*)",
+      "Bash(bun *app.ts token*)",
       "Bash(gh repo*)",
       "Bash(gh release*)",
       "Bash(gh secret*)",
