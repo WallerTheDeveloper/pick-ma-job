@@ -52,7 +52,7 @@ export type NotionPort = {
   createDecision(dataSource: string, title: string, status: string, source: string, body: string): Promise<string>
 }
 export type GitHubPort = {
-  login(): Promise<string>
+  login(): string
   pullForBranch(branch: string): Promise<PullRequest | null>
   feedback(pr: number): Promise<Feedback[]>
 }
@@ -489,7 +489,7 @@ export class Dispatcher {
         continue
       }
       const seen = new Set(state.seenFeedback[page] ?? [])
-      const fresh = humanFeedback(await this.o.github.feedback(pr.number), await this.o.github.login(), this.o.humanGithubLogins).filter(
+      const fresh = humanFeedback(await this.o.github.feedback(pr.number), this.o.github.login(), this.o.humanGithubLogins).filter(
         (item) => !seen.has(item.key),
       )
       if (fresh.length === 0) continue

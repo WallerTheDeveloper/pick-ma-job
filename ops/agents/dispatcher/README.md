@@ -22,7 +22,7 @@ The dispatcher acts only on tickets with Origin = Agent. It compares each status
 | Done | Delete the untracked files in the worktree's `_bmad-output/`, remove the ticket's worktree (the branch stays), free the slot, look at the queue again. Then clear contexts (below). |
 | Dropped while a developer owns it | `ticket_dropped` to the developer, then as for Done. |
 | The ticket's PR is merged | `pr_merged` to the owner, once. |
-| New comments or reviews on the PR by a person who can write to the repo, not the machine account | `pr_comment` to the owner, with the text. |
+| New comments or reviews on the PR by a person who can write to the repo, not the agents | `pr_comment` to the owner, with the text. |
 | The PR targets another branch than the plan's release branch, or is closed without merging | Alert the lead, once. |
 
 Events that can't be delivered, because the agent's session isn't running, wait in order; the dispatcher starts that agent and delivers them once its channel answers. The dispatcher never writes to GitHub, and never deletes a branch.
@@ -52,7 +52,8 @@ Every 10 seconds (`PMJ_WAKE_SECONDS`) the dispatcher looks after the sessions, t
 |---|---|
 | `ops/agents/agents.toml`, `[dispatcher]` | `port` on 127.0.0.1 (8790), `notion_data_source` (the Tickets data source), optional `decisions_data_source` (the Decisions data source), `developers`, `product_owner`, `lead` |
 | `ops/agents/agents.toml`, `[plans]` and each agent's `port` | release branch per Plan; each agent's channel port |
-| `~/.config/pmj-agents/.env` (mode 600) | `NOTION_TOKEN` (the "PMJ agents" integration); `GH_TOKEN` (the machine account's token); optional `NOTION_HUMAN_USER_IDS` and `GITHUB_HUMAN_LOGINS`, comma-separated |
+| `~/.config/pmj-agents/.env` (mode 600) | `NOTION_TOKEN` (the "PMJ agents" integration); optional `NOTION_HUMAN_USER_IDS` and `GITHUB_HUMAN_LOGINS`, comma-separated |
+| `~/.config/pmj-agents/github-app/` (mode 700) | the agents' GitHub App and its current token, stored by `launch.sh set-github-app` |
 | `~/.config/pmj-agents/events-secret` (mode 600) | the secret shared with the channels, one line of at least 32 characters |
 | `~/.local/state/pmj-agents/state.json` (mode 600) | what the dispatcher remembers: last statuses, the queue, slot assignments, PR feedback already sent, undelivered events. Written atomically. |
 
@@ -63,7 +64,7 @@ Environment overrides: `PMJ_REPO` (default `~/pmj/repo`), `PMJ_SLOTS_DIR`, `PMJ_
 
 Requirements:
 - The Notion integration needs read and update content, read and insert comments, and user information without email addresses (`../README.md`, "Notion").
-- `GH_TOKEN` must be the machine account's token, because comments by that account are never forwarded. A classic token with `public_repo` is enough.
+- The agents' GitHub App must be stored and installed on the repo (`../README.md`, "GitHub App"). Comments by the App, like those of any bot, are never forwarded.
 - `launch.sh setup` must have set `core.hooksPath` in `~/pmj/repo`, so ticket worktrees run the pre-push hook. The dispatcher refuses to start otherwise.
 
 ## Run
@@ -89,5 +90,5 @@ It has no runtime dependencies. `launch.sh start` runs it in the tmux window `di
 
 ## Cost (ESTIMATE)
 
-$0 a month. It uses no Claude usage and runs on the PC that already runs the agents. API calls per minute: 1 Notion query (100 tickets a page) and 2 for Decisions (146 rows, 100 a page), plus one user lookup per new editor, cached, plus one page per `add_backlog` or `propose_decision` and one write per reverted decision; on GitHub, 1 call per assigned ticket plus 3 per open PR, so 8 with both slots on open PRs, which is 480 an hour. On Telegram, one `getUpdates` per stopped agent every 10 seconds: at most 10 × 6 = 60 a minute. The Bot API is free.
-Limits it stays under (FACT): Notion allows 180 requests a minute per connection on non-Business plans and about 3 queries a second ([request limits](https://developers.notion.com/reference/request-limits)); GitHub allows 5,000 requests an hour for a personal access token ([rate limits](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api)).
+$0 a month. It uses no Claude usage and runs on the PC that already runs the agents. API calls per minute: 1 Notion query (100 tickets a page) and 2 for Decisions (146 rows, 100 a page), plus one user lookup per new editor, cached, plus one page per `add_backlog` or `propose_decision` and one write per reverted decision; on GitHub, 1 call per assigned ticket plus 3 per open PR, so 8 with both slots on open PRs, which is 480 an hour, plus 1 an hour for a new App token. On Telegram, one `getUpdates` per stopped agent every 10 seconds: at most 10 × 6 = 60 a minute. The Bot API is free.
+Limits it stays under (FACT): Notion allows 180 requests a minute per connection on non-Business plans and about 3 queries a second ([request limits](https://developers.notion.com/reference/request-limits)); GitHub allows a GitHub App's installation at least 5,000 requests an hour ([rate limits](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api)).

@@ -4,6 +4,7 @@
 //                             sessions every PMJ_WAKE_SECONDS (default 10), serve 127.0.0.1:<port>
 //   bun src/main.ts --check   check the settings, tokens and hook, print what was found, exit
 
+import { AppAuth, AppError } from '../../github/app.ts'
 import { ConfigError, loadConfig } from './config.ts'
 import { Launcher } from './control.ts'
 import { Dispatcher, httpTransport } from './dispatcher.ts'
@@ -28,10 +29,12 @@ function fail(line: string): never {
 async function main(argv: string[]): Promise<void> {
   const checkOnly = argv.includes('--check')
   let config
+  let app
   try {
     config = loadConfig(process.env)
+    app = AppAuth.load(config.githubAppDir)
   } catch (err) {
-    if (err instanceof ConfigError) fail(err.message)
+    if (err instanceof ConfigError || err instanceof AppError) fail(err.message)
     throw err
   }
 
@@ -40,12 +43,12 @@ async function main(argv: string[]): Promise<void> {
   if (hookProblem) fail(hookProblem)
 
   const notion = new Notion(config.notionToken, config.humanNotionIds)
-  const github = new GitHub(config.githubToken, config.owner, config.repoName)
+  const github = new GitHub(app, config.owner, config.repoName)
+  const login = github.login()
   let botId: string
-  let login: string
   try {
     botId = await notion.me()
-    login = await github.login()
+    await github.check()
   } catch (err) {
     fail(`token check failed: ${(err as Error).message}`)
   }

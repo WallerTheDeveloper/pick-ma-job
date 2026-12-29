@@ -1,7 +1,8 @@
 // GitHub REST client: finds a ticket branch's PR and the human's comments and reviews on it.
 // Read-only: the dispatcher never writes to GitHub.
 
-export const GITHUB_API_VERSION = '2026-03-10'
+import { GITHUB_API, GITHUB_API_VERSION } from '../../github/app.ts'
+
 const TIMEOUT_MS = 30_000
 const MAX_PAGES = 10
 /** Comment authors whose association says they can write to the repo. */
@@ -23,21 +24,22 @@ export type Feedback = {
 
 type Json = Record<string, any>
 
-export class GitHub {
-  private machineLogin: string | null = null
+/** Who calls GitHub: the agents' GitHub App (`AppAuth`). */
+export type GitHubAuth = { readonly login: string; token(): Promise<string> }
 
+export class GitHub {
   constructor(
-    private readonly token: string,
+    private readonly auth: GitHubAuth,
     readonly owner: string,
     readonly repo: string,
     private readonly fetchImpl: typeof fetch = fetch,
-    private readonly base = 'https://api.github.com',
+    private readonly base = GITHUB_API,
   ) {}
 
   private async get(path: string): Promise<any> {
     const response = await this.fetchImpl(`${this.base}${path}`, {
       headers: {
-        authorization: `Bearer ${this.token}`,
+        authorization: `Bearer ${await this.auth.token()}`,
         accept: 'application/vnd.github+json',
         'x-github-api-version': GITHUB_API_VERSION,
         'user-agent': 'pmj-dispatcher',
@@ -61,10 +63,14 @@ export class GitHub {
     return items
   }
 
-  /** The login of the token's account: the agents' machine account. */
-  async login(): Promise<string> {
-    if (this.machineLogin === null) this.machineLogin = String((await this.get('/user')).login)
-    return this.machineLogin
+  /** The account the agents act as on GitHub. */
+  login(): string {
+    return this.auth.login
+  }
+
+  /** Throws when the App can't get a token or can't read the repo. */
+  async check(): Promise<void> {
+    await this.get(`/repos/${this.owner}/${this.repo}`)
   }
 
   /** The newest PR whose head is `branch` in this repo, or null. */
@@ -106,14 +112,14 @@ export class GitHub {
 
 /**
  * Feedback the owning developer should see: written by a person who can write to the repo,
- * not by the machine account or a bot, and with something to read. A review without a body
+ * not by the agents or a bot, and with something to read. A review without a body
  * counts only when it requests changes.
  */
-export function humanFeedback(items: Feedback[], machineLogin: string, allowLogins: string[] = []): Feedback[] {
-  const machine = machineLogin.toLowerCase()
+export function humanFeedback(items: Feedback[], agentLogin: string, allowLogins: string[] = []): Feedback[] {
+  const agent = agentLogin.toLowerCase()
   return items.filter((item) => {
     const login = item.author.toLowerCase()
-    if (!login || login === machine || item.authorType !== 'User') return false
+    if (!login || login === agent || item.authorType !== 'User') return false
     if (!TRUSTED_ASSOCIATIONS.has(item.association)) return false
     if (allowLogins.length > 0 && !allowLogins.includes(login)) return false
     if (item.state === 'PENDING') return false
