@@ -219,6 +219,11 @@
     text-decoration: underline;
     text-underline-offset: 4px;
   }
+  /* Makes the link at least 24px high to click, without moving what is around it. */
+  .sub .lnk {
+    margin-block: -2px;
+    padding-block: 2px;
+  }
 
   /* The last row, whatever is above it. `--f` is how much of a step's bar is full. */
   .steps {

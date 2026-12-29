@@ -6,13 +6,14 @@ export function SiteFooter() {
       <a href="#story" className="mr-auto flex h-[30px] items-center">
         <img src="/pickmajob-logo-primary.svg" alt="Pick Ma Job home" width={120} height={20} loading="lazy" />
       </a>
+      {/* The links' padding makes them at least 24px high to click. Inline, it moves nothing. */}
       <p>
         Location data from{" "}
-        <a href="https://www.geonames.org/" className="underline">
+        <a href="https://www.geonames.org/" className="py-1 underline">
           GeoNames
         </a>
         ,{" "}
-        <a href="https://creativecommons.org/licenses/by/4.0/" className="underline">
+        <a href="https://creativecommons.org/licenses/by/4.0/" className="py-1 underline">
           CC BY 4.0
         </a>
       </p>
