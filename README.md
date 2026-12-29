@@ -50,7 +50,3 @@ Needs Node 22.22 or newer.
 cd web && npm ci
 npm run dev
 ```
-
-## License
-
-MIT
