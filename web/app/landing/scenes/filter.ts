@@ -143,7 +143,7 @@ export function createFilterScene(chapter: HTMLElement): Scene {
     stepsTop = stepList.getBoundingClientRect().top - stageRect.top
 
     if (phone) {
-      const gap = Math.max(240, stepsTop - box.b)
+      const gap = Math.max(40, stepsTop - box.b)
       cx = width / 2
       cy = box.b + gap * 0.56
       foc = Math.min(width * 2.5, gap * 3.6)
