@@ -63,7 +63,8 @@ No secret is stored in the repo.
      sudo apt update && sudo apt install -y gh
      ```
      If Ubuntu's `gh` is already installed, the same commands replace it with GitHub's current version.
-   - Check that all of them work in a login shell: `bash -lc 'git --version; tmux -V; bun -v; uv --version; claude --version; gh --version'`.
+   - Node.js 24 and Playwright's Chromium, for the agents that work on `web/`: see "Node.js and the web/ checks" below.
+   - Check that all of them work in a login shell: `bash -lc 'git --version; tmux -V; bun -v; uv --version; claude --version; gh --version; node --version'`.
 6. Clone the repo over HTTPS: `git clone https://github.com/WallerTheDeveloper/pick-ma-job.git ~/pmj/repo`. It is public, so cloning needs no credentials. Workflow agents push as the agents' GitHub App (step 13 below).
 7. Run `cd ~/pmj/repo && claude` once. Sign in with the Claude Pro account, accept the folder trust prompt, then exit. Claude Code keys a worktree's trust on the main checkout, so this one prompt covers every agent's worktree.
    After `launch.sh setup` (step 10) has created `~/pmj/slots`, do the same there once: `cd ~/pmj/slots && claude`, choose **Yes, I trust this folder**, then `/exit`. Workflow agents add their ticket folder `~/pmj/slots/<name>` with `--add-dir`. Without this trust, Claude Code asks "Adding a new directory" at every start of Sofia and the Amelias, before the development channels prompt, with **No, exit** preselected. Trust given by starting Claude Code in a folder lasts and covers everything below it. The launcher reports that prompt and doesn't answer it.
@@ -149,6 +150,48 @@ Agents with `github = true` in `agents.toml` (Sofia and the Amelias) follow `.cl
 - **Slots.** Each workflow agent also gets `~/pmj/slots/<name>` as a working directory (`--add-dir`), where the dispatcher puts its ticket worktrees.
 - **Sofia's plan branch** stays checked out across restarts while it exists on GitHub. Delete it on GitHub after its PR is merged, and her next start returns her worktree to `master`.
 - **Dispatcher.** `dispatcher/` polls Notion and GitHub every 60 seconds, starts Approved tickets on a free Amelia once their dependencies are Done and their Touches are free, and sends the other ticket events. It reverts Approved, Changes Requested and Not Approved After PR when anyone but the human sets them. See `dispatcher/README.md`.
+
+## Node.js and the web/ checks
+
+All agents share one system-wide Node 24, installed once by the human. Agents don't install their own Node or browsers. Use Node 24 only: Node 26 doesn't start on this host (`libatomic.so.1` is missing), and Vitest doesn't support Node 23 or 25.
+
+**Install (once)**
+1. As a user with `sudo`, install Node 24 from NodeSource's apt repository ([NodeSource](https://github.com/nodesource/distributions)). The package includes npm:
+   ```
+   f=$(mktemp) && curl -fsSL https://deb.nodesource.com/setup_24.x -o "$f" && sudo -E bash "$f" && sudo apt install -y nodejs
+   ```
+2. As the same user, install the system libraries Chromium needs:
+   ```
+   sudo /usr/bin/npx -y playwright@1.66.1 install-deps chromium
+   ```
+3. As `pmj`, remove any other Node, because it would come before the system-wide one on PATH. For nvm, delete the `NVM_DIR` lines from `~/.bashrc`, then run `rm -rf ~/.nvm`. This also deletes every Node version and global npm package installed with nvm.
+4. As `pmj` in a new terminal, download Chromium to `~/.cache/ms-playwright`, which every agent uses:
+   ```
+   npx -y playwright@1.66.1 install chromium
+   ```
+5. If the team is already running, run `launch.sh restart`, so running agents pick up the new PATH. It ends their current sessions, so do it when no agent is working.
+6. Check it as `pmj`: `bash -lc 'command -v node npm; node --version'` prints `/usr/bin/node`, `/usr/bin/npm` and a 24.x version. An npm under `/mnt/` is the Windows one, which fails in WSL.
+
+`1.66.1` is the Playwright version in `web/package-lock.json`. Each Playwright version needs its own Chromium build ([Playwright](https://playwright.dev/docs/browsers)), so when a ticket changes that version, its agent asks the human to run step 4 with the new version, and updates the version in this section.
+
+**Run the checks** in the `web/` folder of your ticket worktree. `web/` is on `release/v2.0.0` until that branch is merged into `master`.
+
+| Command | Does |
+|---|---|
+| `npm ci` | Installs the locked packages. Run it first in each new worktree. |
+| `npm run typecheck` | Generates the route types and runs TypeScript |
+| `npm run lint` | Runs ESLint |
+| `npm test` | Runs the unit tests (Vitest) |
+| `npm run build` | Builds the static site into `build/client` |
+| `npm run e2e` | Runs the end-to-end tests (Playwright) against that build, so build first |
+
+**Port 4173 is already in use.** `npm run e2e` starts its own preview server on `127.0.0.1:4173` and stops with an error if another server has the port. That is usually an `npm run preview` left running.
+1. Find the process ID: `ss -ltnp 'sport = :4173'`.
+2. Find the folder it runs in: `readlink /proc/<pid>/cwd`. The path names the agent and ticket, such as `~/pmj/slots/amelia-1/pmj-5/web`.
+3. If it's in your own slot, stop it with `kill <pid>` and run the tests again.
+4. If it's in another agent's slot, don't stop it: ask that agent with `message_agent`, or the human if the agent doesn't answer.
+
+Don't change the port in `playwright.config.ts` to get around it. Stop every preview or dev server you started before you end your turn.
 
 ## GitHub App
 
