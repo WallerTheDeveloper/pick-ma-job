@@ -1,0 +1,191 @@
+"""`CleanupService` against a real database, with fake board APIs."""
+
+import asyncio
+
+import asyncpg
+import httpx
+import pytest
+
+from core.models import FetchResult
+from repositories.boards import Board
+from repositories.runs import PipelineRun, RunsRepo
+from services import cleanup as cleanup_module
+from sources.http import SourceClient
+from sources.robots import RobotsClient
+from tests.cleanup.conftest import Cleanup
+from tests.pipeline.conftest import Pipeline, ashby_job, greenhouse_job
+
+
+async def last_cleanup(pipeline: Pipeline) -> PipelineRun:
+    run_id = await pipeline.pool.fetchval(
+        "SELECT max(id) FROM pipeline_runs WHERE kind = 'cleanup'"
+    )
+    return await pipeline.stored_run(run_id)
+
+
+async def make_old(pipeline: Pipeline, title: str) -> None:
+    await pipeline.pool.execute(
+        "UPDATE jobs SET first_seen_at = now() - interval '61 days' WHERE title = $1", title
+    )
+
+
+async def test_removes_dead_and_stale_jobs_and_changes_nothing_else(
+    pipeline: Pipeline, cleanup: Cleanup
+) -> None:
+    await pipeline.add_board("acme", [ashby_job(number) for number in (1, 2, 3)])
+    await pipeline.add_board("beta", [greenhouse_job(4), greenhouse_job(5)], ats="greenhouse")
+    await pipeline.run()
+    await make_old(pipeline, "Engineer 2")
+    kept = [job for job in await pipeline.jobs() if job["title"] in ("Engineer 3", "Engineer 4")]
+
+    pipeline.apis.boards |= {
+        "acme": [ashby_job(2), ashby_job(3, title="Changed"), ashby_job(6)],
+        "beta": [greenhouse_job(4), greenhouse_job(7)],
+    }
+    counts = await cleanup()
+    assert (counts.dead, counts.stale) == (2, 1)
+    assert await pipeline.jobs() == kept
+
+    run = await last_cleanup(pipeline)
+    assert (run.status, run.error, run.counts) == ("done", None, counts.to_dict())
+    assert run.counts == {
+        "boards_ok": 2,
+        "boards_failed": 0,
+        "removed": {"dead": 2, "stale": 1},
+        "seconds": round(counts.seconds, 2),
+    }
+    assert counts.seconds > 0
+
+
+@pytest.mark.parametrize("failure", [500, 404, httpx.ConnectError("no route"), [{"id": "x"}]])
+async def test_failed_board_keeps_its_jobs(
+    pipeline: Pipeline, cleanup: Cleanup, failure: int | Exception | list
+) -> None:
+    await pipeline.add_board("acme", [ashby_job(1)])
+    await pipeline.add_board("beta", [ashby_job(2)])
+    await pipeline.run()
+    pipeline.apis.boards |= {"acme": failure, "beta": []}
+    counts = await cleanup()
+    assert (counts.boards_ok, counts.boards_failed, counts.dead) == (1, 1, 1)
+    assert await pipeline.titles() == ["Engineer 1"]
+
+
+async def test_updates_the_board_health(pipeline: Pipeline, cleanup: Cleanup) -> None:
+    await pipeline.add_board("acme", 500)
+    await cleanup()
+    await cleanup()
+    board = await pipeline.board("acme")
+    assert (board.consecutive_failures, board.status) == (2, "active")
+    assert (board.last_http_status, board.last_success_at) == (500, None)
+
+    pipeline.apis.boards["acme"] = []
+    await cleanup()
+    board = await pipeline.board("acme")
+    assert (board.consecutive_failures, board.last_http_status) == (0, 200)
+    assert board.last_fetch_at == board.last_success_at is not None
+
+    pipeline.apis.boards["acme"] = 500
+    for _ in range(3):
+        await cleanup()
+    assert (await pipeline.board("acme")).status == "unverified"
+    pipeline.apis.fetched.clear()
+    await cleanup()
+    assert pipeline.apis.fetched == []
+
+
+async def test_greenhouse_is_fetched_without_descriptions(
+    pipeline: Pipeline, cleanup: Cleanup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await pipeline.add_board("acme", [], ats="greenhouse")
+    urls: list[str] = []
+    get = SourceClient.get
+
+    async def note(client: SourceClient, url: str) -> httpx.Response:
+        urls.append(url)
+        return await get(client, url)
+
+    monkeypatch.setattr(SourceClient, "get", note)
+    await cleanup()
+    assert urls == [
+        "https://boards-api.greenhouse.io/robots.txt",
+        "https://boards-api.greenhouse.io/v1/boards/acme/jobs",
+    ]
+
+
+async def test_works_while_a_manual_run_holds_its_lock(
+    pipeline: Pipeline, cleanup: Cleanup, database_url: str
+) -> None:
+    await pipeline.add_board("acme", [ashby_job(1), ashby_job(2)])
+    await pipeline.run()
+    pipeline.apis.boards["acme"] = [ashby_job(1)]
+    manual = await pipeline.runs.create("manual")
+    await pipeline.runs.start(manual.id)
+    other = await asyncpg.connect(database_url)
+    try:
+        assert await RunsRepo(other).try_lock_manual()
+        counts = await asyncio.wait_for(cleanup(), timeout=10)
+    finally:
+        await other.close()
+    assert counts.dead == 1
+    assert (await last_cleanup(pipeline)).status == "done"
+    assert (await pipeline.stored_run(manual.id)).status == "running"
+
+
+async def test_stale_jobs_locked_by_a_manual_run(
+    pipeline: Pipeline, cleanup: Cleanup, database_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The manual run can lock a second job meanwhile: the cleanup doesn't sit on it."""
+    monkeypatch.setattr(cleanup_module, "STALE_RETRY_SECONDS", 0.05)
+    await pipeline.add_board("acme", [ashby_job(1), ashby_job(2)])
+    await pipeline.run()
+    await make_old(pipeline, "Engineer 1")
+    await make_old(pipeline, "Engineer 2")
+    lock = "SELECT FROM jobs WHERE title = $1 FOR UPDATE"
+    manual = await asyncpg.connect(database_url)
+    try:
+        async with manual.transaction():
+            await manual.execute(lock, "Engineer 2")
+            running = asyncio.create_task(cleanup())
+            await asyncio.sleep(0.4)
+            assert not running.done()
+            await manual.execute(lock, "Engineer 1")
+        counts = await asyncio.wait_for(running, timeout=10)
+    finally:
+        await manual.close()
+    assert counts.stale == 2
+    assert await pipeline.titles() == []
+
+
+async def test_job_that_a_manual_run_adds_meanwhile_is_kept(
+    pipeline: Pipeline, cleanup: Cleanup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The cleanup's own fetch came too early to list it."""
+    await pipeline.add_board("acme", [])
+    fetch = cleanup_module._fetch
+
+    async def fetch_before_a_manual_run(client: RobotsClient, board: Board) -> FetchResult:
+        result = await fetch(client, board)
+        pipeline.apis.boards["acme"] = [ashby_job(1)]
+        await pipeline.run()
+        return result
+
+    monkeypatch.setattr(cleanup_module, "_fetch", fetch_before_a_manual_run)
+    counts = await cleanup()
+    assert (counts.boards_ok, counts.dead) == (1, 0)
+    assert await pipeline.titles() == ["Engineer 1"]
+
+
+async def test_crash_fails_the_run(
+    pipeline: Pipeline, cleanup: Cleanup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await pipeline.add_board("acme", [])
+
+    async def crash(client: RobotsClient, board: Board) -> FetchResult:
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(cleanup_module, "_fetch", crash)
+    with pytest.raises(asyncio.CancelledError):
+        await cleanup()
+    run = await last_cleanup(pipeline)
+    assert (run.status, run.error) == ("failed", "CancelledError: ")
+    assert run.finished_at is not None
