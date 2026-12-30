@@ -7,8 +7,8 @@ from uuid import UUID, uuid4
 import asyncpg
 import pytest
 
-from repositories.boards import Board
-from repositories.jobs import Job, JobsRepo, NewJob
+from repositories.boards import Board, BoardsRepo
+from repositories.jobs import Job, JobsRepo, JobText, NewJob, Posting, StoredPosting
 
 DAY = timedelta(days=1)
 
@@ -34,6 +34,17 @@ def new_job(board: Board) -> NewJob:
         description_short="Build things.",
         content_hash="hash-1",
     )
+
+
+@pytest.fixture
+async def other_board(conn: asyncpg.Connection) -> Board:
+    board = await BoardsRepo(conn).add("ashby", "other", None, "active")
+    assert board is not None
+    return board
+
+
+async def external_ids(conn: asyncpg.Connection, board: Board) -> set[str]:
+    return set(await JobsRepo(conn).stored_postings(board.id))
 
 
 async def stored(conn: asyncpg.Connection, job_id: UUID) -> Job:
@@ -181,3 +192,114 @@ async def test_set_embeddings_is_all_or_nothing(
         assert await embedding(other, first) is None
     finally:
         await other.close()
+
+
+async def test_stored_postings(
+    conn: asyncpg.Connection, new_job: NewJob, board: Board, other_board: Board
+) -> None:
+    repo = JobsRepo(conn)
+    now = await conn.fetchval("SELECT now()")
+    await repo.upsert(new_job)
+    await repo.upsert(replace(new_job, external_id="43", content_hash="hash-2"))
+    assert await repo.stored_postings(board.id) == {
+        "42": StoredPosting("hash-1", now),
+        "43": StoredPosting("hash-2", now),
+    }
+    assert await repo.stored_postings(other_board.id) == {}
+
+
+async def test_postings_on_other_boards(
+    conn: asyncpg.Connection, new_job: NewJob, board: Board, other_board: Board
+) -> None:
+    repo = JobsRepo(conn)
+    await repo.upsert(new_job)
+    await repo.upsert(replace(new_job, board_id=other_board.id, title="Cook"))
+    await repo.upsert(
+        replace(new_job, board_id=other_board.id, external_id="43", company_name_norm="else")
+    )
+    assert await repo.postings_on_other_boards("acme", board.id) == [
+        Posting("Acme GmbH", "Cook", "Berlin or Vienna")
+    ]
+
+
+async def test_mark_seen(conn: asyncpg.Connection, new_job: NewJob, board: Board) -> None:
+    repo = JobsRepo(conn)
+    seen = await repo.upsert(new_job)
+    unseen = await repo.upsert(replace(new_job, external_id="43"))
+    before = [await embed_and_backdate(conn, job_id) for job_id in (seen, unseen)]
+    vector = await embedding(conn, seen)
+    await repo.mark_seen(board.id, ["42", "missing"])
+    now = await conn.fetchval("SELECT now()")
+    assert await stored(conn, seen) == replace(before[0], last_seen_at=now)
+    assert await embedding(conn, seen) == vector
+    assert await stored(conn, unseen) == before[1]
+
+
+async def test_mark_seen_nothing(conn: asyncpg.Connection, board: Board) -> None:
+    await JobsRepo(conn).mark_seen(board.id, [])
+
+
+async def test_delete(
+    conn: asyncpg.Connection, new_job: NewJob, board: Board, other_board: Board
+) -> None:
+    repo = JobsRepo(conn)
+    for job in (
+        new_job,
+        replace(new_job, external_id="43"),
+        replace(new_job, board_id=other_board.id),
+    ):
+        await repo.upsert(job)
+    assert await repo.delete(board.id, ["42", "missing"]) == 1
+    assert await repo.delete(board.id, []) == 0
+    assert await external_ids(conn, board) == {"43"}
+    assert await external_ids(conn, other_board) == {"42"}
+
+
+async def test_delete_dead_only_on_the_given_boards(
+    conn: asyncpg.Connection, new_job: NewJob, board: Board, other_board: Board
+) -> None:
+    repo = JobsRepo(conn)
+    now = await conn.fetchval("SELECT now()")
+    for board_id in (board.id, other_board.id):
+        await embed_and_backdate(conn, await repo.upsert(replace(new_job, board_id=board_id)))
+    await repo.upsert(replace(new_job, external_id="43"))
+    assert await repo.delete_dead([], now) == 0
+    assert await repo.delete_dead([board.id], now) == 1
+    assert await external_ids(conn, board) == {"43"}
+    assert await external_ids(conn, other_board) == {"42"}
+
+
+async def test_delete_stale(conn: asyncpg.Connection, new_job: NewJob, board: Board) -> None:
+    repo = JobsRepo(conn)
+    now = await conn.fetchval("SELECT now()")
+    for external_id, age in (("60", 60 * DAY), ("older", 60 * DAY + timedelta(seconds=1))):
+        await repo.upsert(replace(new_job, external_id=external_id, source_posted_at=now - age))
+    assert await repo.delete_stale(60 * DAY) == 1
+    assert await external_ids(conn, board) == {"60"}
+
+
+async def test_delete_over_cap(conn: asyncpg.Connection, new_job: NewJob, board: Board) -> None:
+    repo = JobsRepo(conn)
+    now = await conn.fetchval("SELECT now()")
+    for days in (3, 1, 4, 2):
+        await repo.upsert(
+            replace(new_job, external_id=str(days), source_posted_at=now - days * DAY)
+        )
+    assert await repo.delete_over_cap(4) == 0
+    assert await repo.delete_over_cap(2) == 2
+    assert await external_ids(conn, board) == {"1", "2"}
+
+
+async def test_list_without_embedding(conn: asyncpg.Connection, new_job: NewJob) -> None:
+    repo = JobsRepo(conn)
+    ids = [await repo.upsert(replace(new_job, external_id=str(number))) for number in range(4)]
+    await repo.set_embeddings({ids.pop(): [0.5] * 384})
+    ids.sort()
+    first = await repo.list_without_embedding(2)
+    assert [job.id for job in first] == ids[:2]
+    assert first[0] == JobText(
+        ids[0], "Senior Engineer (m/f/d)", "Acme GmbH", "Berlin or Vienna", "Build things."
+    )
+    rest = await repo.list_without_embedding(2, after=ids[1])
+    assert [job.id for job in rest] == ids[2:]
+    assert await repo.list_without_embedding(2, after=ids[2]) == []

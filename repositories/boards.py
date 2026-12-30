@@ -72,3 +72,50 @@ class BoardsRepo:
             slug,
         )
         return Board(**row) if row else None
+
+    async def list_active(self) -> list[Board]:
+        """Return the active boards, least recently fetched first and new ones before all."""
+        rows = await self._db.fetch(
+            """
+            SELECT id, ats, slug, company_name, status, source, last_fetch_at,
+                   last_success_at, last_http_status, consecutive_failures, created_at
+            FROM boards
+            WHERE status = 'active'
+            ORDER BY last_fetch_at NULLS FIRST, id
+            """
+        )
+        return [Board(**row) for row in rows]
+
+    async def record_success(
+        self, board_id: int, http_status: int | None, company_name: str | None = None
+    ) -> None:
+        """Record a fetch that worked just now, and the company's name if one is given."""
+        await self._db.execute(
+            """
+            UPDATE boards
+            SET last_fetch_at = now(), last_success_at = now(), last_http_status = $2,
+                consecutive_failures = 0, company_name = COALESCE($3, company_name)
+            WHERE id = $1
+            """,
+            board_id,
+            http_status,
+            company_name,
+        )
+
+    async def record_failure(
+        self, board_id: int, http_status: int | None, failure_limit: int
+    ) -> None:
+        """Record a fetch that failed just now; the `failure_limit`th in a row unverifies."""
+        await self._db.execute(
+            """
+            UPDATE boards
+            SET last_fetch_at = now(), last_http_status = $2,
+                consecutive_failures = consecutive_failures + 1,
+                status = CASE WHEN consecutive_failures + 1 >= $3 THEN 'unverified'
+                              ELSE status END
+            WHERE id = $1
+            """,
+            board_id,
+            http_status,
+            failure_limit,
+        )

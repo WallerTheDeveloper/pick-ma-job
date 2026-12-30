@@ -2,7 +2,7 @@
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from uuid import UUID
 
 import asyncpg
@@ -42,6 +42,34 @@ class Job(NewJob):
     last_seen_at: datetime
     effective_posted_at: datetime
     updated_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class StoredPosting:
+    """What tells whether a stored job has changed at its source."""
+
+    content_hash: str
+    first_seen_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class Posting:
+    """The parts of a job that its postings on several boards have in common."""
+
+    company_name: str
+    title: str
+    location_text: str
+
+
+@dataclass(frozen=True, slots=True)
+class JobText:
+    """The texts of a job that are embedded."""
+
+    id: UUID
+    title: str
+    company_name: str
+    location_text: str
+    description_short: str
 
 
 class JobsRepo:
@@ -127,6 +155,100 @@ class JobsRepo:
         }
         return Job(**values)
 
+    async def stored_postings(self, board_id: int) -> dict[str, StoredPosting]:
+        """Return the board's stored jobs by external ID."""
+        rows = await self._db.fetch(
+            "SELECT external_id, content_hash, first_seen_at FROM jobs WHERE board_id = $1",
+            board_id,
+        )
+        return {
+            row["external_id"]: StoredPosting(row["content_hash"], row["first_seen_at"])
+            for row in rows
+        }
+
+    async def postings_on_other_boards(
+        self, company_name_norm: str, board_id: int
+    ) -> list[Posting]:
+        """Return the company's jobs that are stored from any board but this one."""
+        rows = await self._db.fetch(
+            """
+            SELECT company_name, title, location_text
+            FROM jobs
+            WHERE company_name_norm = $1 AND board_id <> $2
+            """,
+            company_name_norm,
+            board_id,
+        )
+        return [Posting(**row) for row in rows]
+
+    async def mark_seen(self, board_id: int, external_ids: Sequence[str]) -> None:
+        """Mark the board's jobs with these external IDs as seen just now."""
+        await self._db.execute(
+            """
+            UPDATE jobs SET last_seen_at = now()
+            WHERE board_id = $1 AND external_id = ANY($2::text[])
+            """,
+            board_id,
+            external_ids,
+        )
+
+    async def delete(self, board_id: int, external_ids: Sequence[str]) -> int:
+        """Delete the board's jobs with these external IDs; return how many were stored."""
+        return _row_count(
+            await self._db.execute(
+                "DELETE FROM jobs WHERE board_id = $1 AND external_id = ANY($2::text[])",
+                board_id,
+                external_ids,
+            )
+        )
+
+    async def delete_dead(self, board_ids: Sequence[int], seen_since: datetime) -> int:
+        """Delete the jobs of these boards last seen before `seen_since`; return how many."""
+        return _row_count(
+            await self._db.execute(
+                "DELETE FROM jobs WHERE board_id = ANY($1::bigint[]) AND last_seen_at < $2",
+                board_ids,
+                seen_since,
+            )
+        )
+
+    async def delete_stale(self, max_age: timedelta) -> int:
+        """Delete the jobs of all boards posted longer ago than `max_age`; return how many."""
+        return _row_count(
+            await self._db.execute(
+                "DELETE FROM jobs WHERE effective_posted_at < now() - $1::interval", max_age
+            )
+        )
+
+    async def delete_over_cap(self, cap: int) -> int:
+        """Delete all but the `cap` newest jobs; return how many."""
+        return _row_count(
+            await self._db.execute(
+                """
+                DELETE FROM jobs
+                WHERE id IN (
+                    SELECT id FROM jobs ORDER BY effective_posted_at DESC, id OFFSET $1
+                )
+                """,
+                cap,
+            )
+        )
+
+    async def list_without_embedding(self, limit: int, after: UUID | None = None) -> list[JobText]:
+        """Return a page of the jobs waiting to be embedded, by ID, that follow `after`."""
+        rows = await self._db.fetch(
+            """
+            SELECT id, title, company_name, location_text, description_short
+            FROM jobs
+            WHERE embedding IS NULL AND id > $1
+            ORDER BY id
+            LIMIT $2
+            """,
+            after or UUID(int=0),
+            limit,
+        )
+        return [JobText(**row) for row in rows]
+
     async def set_embeddings(self, embeddings: Mapping[UUID, Sequence[float]]) -> None:
         """Store all the 384-value embeddings, or none if one fails.
 
@@ -196,6 +318,11 @@ class JobsRepo:
 
 def _optional_tuple(values: list[str] | None) -> tuple[str, ...] | None:
     return None if values is None else tuple(values)
+
+
+def _row_count(status: str) -> int:
+    """Read the number of rows from a command status such as `DELETE 3`."""
+    return int(status.split()[-1])
 
 
 def _vector_text(vector: Sequence[float]) -> str:

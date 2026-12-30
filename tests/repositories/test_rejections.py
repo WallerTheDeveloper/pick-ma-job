@@ -4,7 +4,7 @@ from datetime import timedelta
 
 import asyncpg
 
-from repositories.boards import Board
+from repositories.boards import Board, BoardsRepo
 from repositories.rejections import Rejection, RejectionsRepo
 
 
@@ -33,3 +33,18 @@ async def test_record_twice_keeps_the_newest(conn: asyncpg.Connection, board: Bo
         board.id, "42", "https://example.com/new", "location", updated_at, now
     )
     assert await conn.fetchval("SELECT count(*) FROM ingest_rejections") == 1
+
+
+async def test_of_board_and_delete_touch_one_board(conn: asyncpg.Connection, board: Board) -> None:
+    repo = RejectionsRepo(conn)
+    other = await BoardsRepo(conn).add("ashby", "other", None, "active")
+    assert other is not None
+    for board_id, external_id in ((board.id, "1"), (board.id, "2"), (other.id, "1")):
+        await repo.record(board_id, external_id, "https://example.com", "stale", None)
+    assert await repo.of_board(board.id) == {
+        "1": await repo.get(board.id, "1"),
+        "2": await repo.get(board.id, "2"),
+    }
+    await repo.delete(board.id, ["1", "missing"])
+    assert set(await repo.of_board(board.id)) == {"2"}
+    assert set(await repo.of_board(other.id)) == {"1"}

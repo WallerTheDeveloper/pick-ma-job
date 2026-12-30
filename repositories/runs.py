@@ -47,11 +47,45 @@ class RunsRepo:
         )
         return _to_run(row)
 
-    async def start(self, run_id: int) -> None:
-        """Mark the run as running from now."""
-        await self._db.execute(
-            "UPDATE pipeline_runs SET status = 'running', started_at = now() WHERE id = $1", run_id
+    async def start(self, run_id: int) -> datetime | None:
+        """Mark a queued run as running from now, and return that time.
+
+        Return None, changing nothing, if there is no such run or it isn't queued.
+        """
+        return await self._db.fetchval(
+            """
+            UPDATE pipeline_runs
+            SET status = 'running', started_at = now()
+            WHERE id = $1 AND status = 'queued'
+            RETURNING started_at
+            """,
+            run_id,
         )
+
+    async def fail_abandoned(self, kind: RunKind, own_run_id: int, error: str) -> int:
+        """Mark all running runs of a kind but the caller's as failed; return how many.
+
+        Only for a caller that holds the kind's lock: without it they may still be alive.
+        """
+        status = await self._db.execute(
+            """
+            UPDATE pipeline_runs
+            SET status = 'failed', finished_at = now(), error = $2
+            WHERE kind = $1 AND status = 'running' AND id <> $3
+            """,
+            kind,
+            error,
+            own_run_id,
+        )
+        return int(status.split()[-1])
+
+    async def try_lock_manual(self) -> bool:
+        """Take the lock that lets one manual run at a time work, unless another one has it.
+
+        Needs a repo on a connection, not on a pool. The lock is held until the connection is
+        closed or returned to its pool, so a killed process can't leave it behind.
+        """
+        return await self._db.fetchval("SELECT pg_try_advisory_lock(hashtext('pipeline_manual'))")
 
     async def finish(
         self,
