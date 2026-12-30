@@ -51,6 +51,7 @@ async def test_every_field_is_mapped(client: RobotsClient, api: respx.MockRouter
         countries=(),
         employment_type=None,
         source_posted_at=datetime.fromisoformat("2026-10-05T12:00:00+00:00"),
+        source_updated_at=datetime.fromisoformat("2026-11-02T14:30:00+00:00"),
         description="Build & run",
         is_listed=True,
     )
