@@ -71,6 +71,7 @@ def _parse_job(job: dict[str, Any], light: bool) -> RawJob:
         # updated_at moves on every edit, which would make an old job look new
         source_posted_at=optional_datetime(job, "first_published")
         or optional_datetime(job, "updated_at"),
+        source_updated_at=optional_datetime(job, "updated_at"),
         description=None if light else _to_plain_text(optional_text(job, "content") or ""),
         is_listed=True,
     )
