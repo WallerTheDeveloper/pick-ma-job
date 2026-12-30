@@ -16,8 +16,11 @@ import pytest
 AGENTS_DIR = Path(__file__).resolve().parents[1]
 SKILLS = ["bmad", "bmad-agent-analyst", "bmad-agent-po", "bmad-agent-ux-designer"]
 
+# Not the caller's PATH: an agent session's PATH holds the live clone's ops/agents/github/bin.
+SYSTEM_PATH = "/usr/local/bin:/usr/bin:/bin"
+
 pytestmark = pytest.mark.skipif(
-    shutil.which("tmux") is None or shutil.which("git") is None,
+    shutil.which("tmux", path=SYSTEM_PATH) is None or shutil.which("git", path=SYSTEM_PATH) is None,
     reason="needs tmux and git",
 )
 
@@ -101,6 +104,12 @@ FAKE_GH = """#!/usr/bin/env bash
 printf 'token=%s args=%s\\n' "$GH_TOKEN" "$*"
 """
 
+# The launcher's health checks, without the host's ports, where the live team may answer: a URL
+# listed in $FAKE_STATE/healthy is up, any other refuses the connection.
+FAKE_CURL = """#!/usr/bin/env bash
+grep -qxF "${!#}" "$FAKE_STATE/healthy" 2>/dev/null || exit 7
+"""
+
 
 def run(cmd: list[str], env: dict[str, str], cwd: Path | None = None, stdin: str | None = None) -> str:
     result = subprocess.run(
@@ -129,6 +138,7 @@ def world(tmp_path: Path) -> Iterator[dict[str, object]]:
 
     (bin_dir / "claude").write_text(FAKE_CLAUDE, encoding="utf-8")
     (bin_dir / "gh").write_text(FAKE_GH, encoding="utf-8")
+    (bin_dir / "curl").write_text(FAKE_CURL, encoding="utf-8")
     (bin_dir / "bun").write_text(FAKE_APP_BUN, encoding="utf-8")
     (bin_dir / "uv").write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
     for tool in bin_dir.iterdir():
@@ -136,7 +146,7 @@ def world(tmp_path: Path) -> Iterator[dict[str, object]]:
 
     env = {
         "HOME": str(home),
-        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        "PATH": f"{bin_dir}:{SYSTEM_PATH}",
         "TMUX_TMPDIR": str(tmp_path),
         "FAKE_STATE": str(state),
         "PMJ_TMUX_SESSION": "pmj-test",
@@ -168,7 +178,9 @@ def world(tmp_path: Path) -> Iterator[dict[str, object]]:
     }
     yield world
 
-    subprocess.run(["tmux", "kill-server"], env=env, capture_output=True)
+    # The socket by its path: tmux falls back to /tmp, the live team's server, when it can't use TMUX_TMPDIR.
+    socket = tmp_path / f"tmux-{os.getuid()}" / "default"
+    subprocess.run(["tmux", "-S", str(socket), "kill-server"], env=env, capture_output=True)
     pids = state / "pids"
     if pids.exists():
         for pid in pids.read_text().split():
@@ -416,7 +428,7 @@ def test_notion_wrapper_reads_the_token_from_the_secrets_file(tmp_path: Path) ->
     (bin_dir / "bun").chmod(0o755)
     config = tmp_path / "config"
     config.mkdir()
-    env = {"PATH": f"{bin_dir}:{os.environ['PATH']}", "HOME": str(tmp_path), "PMJ_CONFIG_DIR": str(config)}
+    env = {"PATH": f"{bin_dir}:{SYSTEM_PATH}", "HOME": str(tmp_path), "PMJ_CONFIG_DIR": str(config)}
 
     def wrapper() -> subprocess.CompletedProcess[str]:
         return subprocess.run(
@@ -664,6 +676,9 @@ def test_the_dispatcher_runs_in_its_own_window_and_restarts(world: dict[str, obj
     log = home / ".local/state/pmj-agents/dispatcher.log"
     assert wait_for(lambda: log.exists() and "pmj-dispatcher exited with 0" in log.read_text())
     assert "dispatcher running  down" in launch(world, "status")
+    state: Path = world["state"]  # type: ignore[assignment]
+    (state / "healthy").write_text("http://127.0.0.1:8790/health\n", encoding="utf-8")
+    assert "dispatcher running  up" in launch(world, "status")
     assert "already running" in launch(world, "start", "dispatcher")
     assert "dispatcher: stopped" in launch(world, "stop", "dispatcher")
 
@@ -737,7 +752,7 @@ def app_env(tmp_path: Path) -> dict[str, str]:
         (bin_dir / name).write_text(text, encoding="utf-8")
         (bin_dir / name).chmod(0o755)
     return {
-        "PATH": f"{bin_dir}:{os.environ['PATH']}", "HOME": str(tmp_path), "PMJ_CONFIG_DIR": str(tmp_path),
+        "PATH": f"{bin_dir}:{SYSTEM_PATH}", "HOME": str(tmp_path), "PMJ_CONFIG_DIR": str(tmp_path),
         "FAKE_STATE": str(tmp_path), "PMJ_GH": str(bin_dir / "real-gh"),
     }
 
