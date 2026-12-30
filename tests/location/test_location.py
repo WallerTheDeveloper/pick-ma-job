@@ -1,0 +1,135 @@
+"""The location parser, on a subset of GeoNames and on the full files if they are present."""
+
+import dataclasses
+import socket
+from pathlib import Path
+from typing import Any, NoReturn
+
+import pytest
+
+from core.location import LocationParser, ParsedLocation
+from core.models import RawJob
+from tests.location.cases import EU, MATRIX, REAL, RULES, Case
+
+SUBSET = Path(__file__).parent / "geonames"
+FULL = Path(__file__).parents[2] / "data" / "geonames"
+
+
+@pytest.fixture(scope="module")
+def parser() -> LocationParser:
+    return LocationParser(SUBSET)
+
+
+@pytest.fixture(scope="module")
+def full_parser() -> LocationParser:
+    if not (FULL / "cities15000.txt").exists():
+        pytest.skip("the full GeoNames files are not downloaded")
+    return LocationParser(FULL)
+
+
+def job(text: str, **fields: Any) -> RawJob:
+    values: dict[str, Any] = {
+        "external_id": "1",
+        "url": "https://example.com/1",
+        "apply_url": None,
+        "title": "Engineer",
+        "location_text": text,
+        "work_mode": None,
+        "countries": (),
+        "employment_type": None,
+        "source_posted_at": None,
+        "description": None,
+        "is_listed": True,
+    }
+    return RawJob(**values | fields)
+
+
+def expected(mode: str, countries: str | None) -> ParsedLocation:
+    codes = None if countries is None else tuple(sorted(countries.split()))
+    if mode == "remote":
+        return ParsedLocation("remote", (), codes)
+    assert codes is not None
+    return ParsedLocation("hybrid" if mode == "hybrid" else "onsite", codes, None)
+
+
+def test_enough_real_strings_are_checked() -> None:
+    assert len({text for text, *_ in REAL}) == len(REAL) >= 60
+
+
+@pytest.mark.parametrize("case", MATRIX + REAL + RULES, ids=lambda case: case[0])
+def test_location_text(parser: LocationParser, case: Case) -> None:
+    text, mode, countries = case
+    assert parser.parse(job(text)) == expected(mode, countries)
+
+
+@pytest.mark.parametrize("case", MATRIX + REAL + RULES, ids=lambda case: case[0])
+def test_location_text_on_the_full_files(full_parser: LocationParser, case: Case) -> None:
+    text, mode, countries = case
+    assert full_parser.parse(job(text)) == expected(mode, countries)
+
+
+@pytest.mark.parametrize(
+    ("text", "work_mode", "countries", "mode", "result"),
+    [
+        ("Berlin", "OnSite", ("Austria",), "onsite", "AT"),
+        ("Berlin", "OnSite", ("Atlantis",), "onsite", "DE"),
+        ("Berlin", "OnSite", (), "onsite", "DE"),
+        ("London; Paris; Remote", "Hybrid", ("France", "USA"), "hybrid", "FR US"),
+        ("Remote, Global", "Remote", ("CA",), "remote", "CA"),
+        ("Remote", "Remote", ("US | EU",), "remote", EU + " US"),
+        ("Remote", "Remote", ("Bosnia", "Czech Republic", "Korea"), "remote", "BA CZ KR"),
+        ("Europe; Berlin", "Hybrid", ("European Union",), "hybrid", "DE"),
+        ("Remote", "Remote", ("Georgia",), "remote", "GE"),
+        ("Remote; Berlin", "OnSite", (), "onsite", "DE"),
+        ("Berlin", "Remote", (), "remote", "DE"),
+        ("Remote - Spain", "Elsewhere", (), "remote", "ES"),
+    ],
+)
+def test_ashby_fields_come_first(
+    parser: LocationParser,
+    text: str,
+    work_mode: str,
+    countries: tuple[str, ...],
+    mode: str,
+    result: str,
+) -> None:
+    parsed = parser.parse(job(text, work_mode=work_mode, countries=countries))
+    assert parsed == expected(mode, result)
+
+
+@pytest.mark.parametrize(
+    ("text", "title", "mode"),
+    [
+        ("Berlin", "Engineer (Remote)", "remote"),
+        ("Berlin", "Engineer - Hybrid", "hybrid"),
+        ("Hybrid - Berlin", "Remote Engineer", "hybrid"),
+        ("Berlin", "Remote Sensing Engineer", "onsite"),
+        ("Berlin", "Remote Sensing Engineer (Remote)", "remote"),
+        ("Berlin", "Hybrid Cloud Engineer", "onsite"),
+        ("Berlin", "Remoteness Analyst", "onsite"),
+    ],
+)
+def test_title_is_read_after_the_location(
+    parser: LocationParser, text: str, title: str, mode: str
+) -> None:
+    assert parser.parse(job(text, title=title)) == expected(mode, "DE")
+
+
+def test_missing_data_fails_at_construction(tmp_path: Path) -> None:
+    with pytest.raises(FileNotFoundError):
+        LocationParser(tmp_path / "absent")
+
+
+def test_no_network(monkeypatch: pytest.MonkeyPatch) -> None:
+    def refuse(*args: object, **kwargs: object) -> NoReturn:
+        raise AssertionError("the parser opened a socket")
+
+    monkeypatch.setattr(socket, "socket", refuse)
+    monkeypatch.setattr(socket, "create_connection", refuse)
+    monkeypatch.setattr(socket, "getaddrinfo", refuse)
+    assert LocationParser(SUBSET).parse(job("Berlin")).country_codes == ("DE",)
+
+
+def test_result_is_frozen(parser: LocationParser) -> None:
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        parser.parse(job("Berlin")).work_mode = "remote"  # type: ignore[misc]
