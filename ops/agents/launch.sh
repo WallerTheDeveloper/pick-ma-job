@@ -63,8 +63,9 @@ GITHUB_DIR="$SCRIPT_DIR/github"
 GITHUB_APP_DIR="$CONFIG_DIR/github-app"
 # Written by claude/hooks/activity.sh: "<busy|idle|started|cleared> <unix milliseconds>" per agent.
 ACTIVITY_DIR="$STATE_DIR/activity"
-# The agents' settings turn idle compaction off (2.1.290) and their hooks use Interrupt (2.1.335).
-MIN_CLAUDE_VERSION="2.1.335"
+# The agents' settings turn idle compaction off (2.1.290), their hooks use Interrupt (2.1.335), and
+# auto mode's safety check needs 2.1.345 from 16 February 2027.
+MIN_CLAUDE_VERSION="2.1.345"
 
 die() { printf 'launch.sh: %s\n' "$*" >&2; exit 1; }
 say() { printf '%s\n' "$*"; }
@@ -77,7 +78,7 @@ need() {
 }
 
 # Roster lines: name<TAB>display<TAB>skill<TAB>role<TAB>notion<TAB>github (yes|no)<TAB>port (or -)
-# <TAB>model (or -)<TAB>figma (yes|no)
+# <TAB>model (or -)<TAB>figma (yes|no)<TAB>permission mode (default|auto)
 roster_lines() { python3 "$ROSTER_PY" list "$ROSTER"; }
 
 roster_line() {
@@ -189,7 +190,7 @@ notion_state() {
 figma_state() {
   local line figma plugins
   line="$(roster_line "$1")"
-  IFS=$'\t' read -r _ _ _ _ _ _ _ _ figma <<<"$line"
+  IFS=$'\t' read -r _ _ _ _ _ _ _ _ figma _ <<<"$line"
   if [[ "$figma" != "yes" ]]; then
     printf -- '-'
     return
@@ -418,10 +419,10 @@ cmd_set_token() {
 
 # shellcheck disable=SC2016 # it writes "$VAR" into the start script as it is
 start_one() {
-  local name="$1" skill github port model figma line wt dir rules settings slot script state notion channel=no
+  local name="$1" skill github port model figma mode line wt dir rules settings slot script state notion channel=no
   local -a extra_args=() claude_cmd=()
   line="$(roster_line "$name")"
-  IFS=$'\t' read -r name _ skill _ _ github port model figma <<<"$line"
+  IFS=$'\t' read -r name _ skill _ _ github port model figma mode <<<"$line"
 
   state="$(window_state "$name")"
   if [[ "$state" == "running" ]]; then
@@ -477,11 +478,13 @@ start_one() {
     extra_args+=(--mcp-config "$mcp")
   fi
 
-  # Default mode: anything outside the allow list asks the human (relayed to Telegram),
-  # whatever default the account or user settings set. --channels, the development channels
-  # flag, --add-dir and --mcp-config take several values, so a flag must follow each.
+  # The roster's permission mode, whatever default the account or user settings set. In default
+  # mode, anything outside the allow list asks the human (relayed to Telegram). In auto mode,
+  # Claude Code's safety check decides instead, except on the steps that always ask.
+  # --channels, the development channels flag, --add-dir and --mcp-config take several values,
+  # so a flag must follow each.
   # No first prompt: the session costs nothing until a message or an event arrives.
-  claude_cmd=(claude --name "pmj-$name" --permission-mode default --channels "$CHANNEL")
+  claude_cmd=(claude --name "pmj-$name" --permission-mode "$mode" --channels "$CHANNEL")
   [[ "$model" != "-" ]] && claude_cmd+=(--model "$model")
   [[ "$channel" == "yes" ]] && claude_cmd+=(--dangerously-load-development-channels "$DEV_CHANNEL")
   claude_cmd+=(--settings "$settings" "${extra_args[@]}" --append-system-prompt-file "$rules")

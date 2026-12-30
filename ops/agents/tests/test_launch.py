@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 AGENTS_DIR = Path(__file__).resolve().parents[1]
-SKILLS = ["bmad", "bmad-agent-analyst", "bmad-agent-po", "bmad-agent-ux-designer"]
+SKILLS = ["bmad", "bmad-agent-analyst", "bmad-agent-po", "bmad-agent-ux-designer", "bmad-agent-dev"]
 
 # Not the caller's PATH: an agent session's PATH holds the live clone's ops/agents/github/bin.
 SYSTEM_PATH = "/usr/local/bin:/usr/bin:/bin"
@@ -306,7 +306,7 @@ def test_an_old_claude_code_is_reported(world: dict[str, object]) -> None:
     launch(world, "setup", "--telegram-user-id", "1")
     (state / "version").write_text("2.1.300 (Claude Code)\n", encoding="utf-8")
     out = launch(world, "start")
-    assert "Claude Code 2.1.300 is older than 2.1.335" in out
+    assert "Claude Code 2.1.300 is older than 2.1.345" in out
     (state / "version").write_text("2.1.400 (Claude Code)\n", encoding="utf-8")
     assert "is older than" not in launch(world, "start")
 
@@ -469,12 +469,19 @@ def test_workflow_agents_get_their_role_settings_slot_and_hook(world: dict[str, 
 
     launch(world, "set-token", "sofia", stdin="111:aaa\n")
     launch(world, "set-token", "mary", stdin="222:bbb\n")
-    launch(world, "start", "sofia", "mary")
-    assert wait_for(lambda: (state / "args-sofia").exists() and (state / "args-mary").exists())
+    launch(world, "set-token", "amelia-1", stdin="333:ccc\n")
+    launch(world, "start", "sofia", "mary", "amelia-1")
+    assert wait_for(lambda: all((state / f"args-{name}").exists() for name in ("sofia", "mary", "amelia-1")))
+
+    # The roster's permission mode reaches the session (D-178).
+    amelia = (state / "args-amelia-1").read_text().splitlines()
+    assert amelia[amelia.index("--permission-mode") + 1] == "auto"
+    assert json.loads(Path(amelia[amelia.index("--settings") + 1]).read_text())["permissions"]["defaultMode"] == "auto"
 
     sofia = (state / "args-sofia").read_text().splitlines()
     slot = home / "pmj" / "slots" / "sofia"
     assert sofia[sofia.index("--add-dir") + 1] == str(slot)
+    assert sofia[sofia.index("--permission-mode") + 1] == "default"
     assert slot.is_dir() and oct(slot.stat().st_mode & 0o777) == "0o700"
     settings_file = Path(sofia[sofia.index("--settings") + 1])
     assert oct(settings_file.stat().st_mode & 0o777) == "0o600"

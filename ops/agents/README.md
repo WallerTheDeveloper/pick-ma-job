@@ -1,6 +1,6 @@
 # Agent team
 
-Eleven BMAD agents run on a Windows PC, inside WSL2. Each agent is its own Claude Code session in a tmux window, works in its own git worktree, and talks to its human through its own Telegram bot in a private chat. The human gives the work and approves anything outside the agents' allow list.
+Eleven BMAD agents run on a Windows PC, inside WSL2. Each agent is its own Claude Code session in a tmux window, works in its own git worktree, and talks to its human through its own Telegram bot in a private chat. The human gives the work and approves the steps in "Permissions" below.
 
 Step 1, in place: the agents chat, read and research. Step 2 adds the ticket workflow, see "Workflow agents" below, and `dispatcher/`, which polls Notion and GitHub and starts the work. The launcher runs the dispatcher and gives every agent the pmj-events channel. The decisions behind it are D-115 to D-146 in the Notion database "Decisions" (Project Management → Decisions).
 
@@ -111,7 +111,25 @@ No secret is stored in the repo.
 
 **Dispatcher.** It runs in the tmux window `dispatcher` and restarts 15 seconds after any exit. Check its settings and tokens with `cd ~/pmj/repo/ops/agents/dispatcher && bun src/main.ts --check`.
 
-Agents run in Claude Code's default permission mode (`--permission-mode default`), so any action outside the allow list in `claude/agent-settings.json` asks you first. The prompt is also sent to that agent's Telegram chat, so you can approve or deny it from your phone.
+**Permissions.** `permission_mode` in `agents.toml` sets how an agent's session starts (D-178). Either way, a permission prompt also goes to that agent's Telegram chat, so you can approve or deny it from your phone.
+
+| `permission_mode` | A step that no rule covers |
+|---|---|
+| `"auto"` (Amelia 1) | Claude Code's [auto mode](https://code.claude.com/docs/en/permission-modes) decides: its safety check runs the step or refuses it and tells the agent why. After 3 refusals in a row, or 20 in a session, it asks you instead. |
+| `"default"` (every other agent) | You are asked. |
+
+These rules hold in both modes:
+
+| Step | What happens | Where it is set |
+|---|---|---|
+| `sudo`; editing, closing or reopening a pull request; writing through `gh api` | You are asked (D-179) | `ask` in `claude/agent-settings.json` |
+| Adding a package; downloading a program, an archive or a browser; changing a file outside the agent's own folders and `/tmp` | You are asked (D-179) | `claude/hooks/ask_first.py`, a hook that reads each command before it runs |
+| `pkill` and `killall` | Refused, because every agent runs as the same user (D-180) | `deny` in `claude/agent-settings.json` |
+| Merging a pull request, force pushes, switching or deleting branches | Refused | `deny` in `claude/agent-settings.json` |
+
+- The hook can't read the ticket, so it asks about every package an agent adds, also one the ticket names. Installing what the project already declares, such as `npm ci` or `pip install -r requirements.txt`, doesn't ask.
+- Rules and the hook read a command as it is written, so a command in an unusual form can get past them. In auto mode, `autoMode` in `claude/agent-settings.json` tells the safety check about the same steps and bans. `cd ~/pmj/repo && claude --settings ~/.config/pmj-agents/run/<name>.settings.json auto-mode config` prints all rules the check gets.
+- To put an agent in auto mode, set `permission_mode = "auto"` in its `agents.toml` entry by PR, update to the latest `master` and restart the agent.
 
 The same settings deny every agent its file tools on `~/.config/pmj-agents/`, which holds the bot tokens and other secrets, even if you approve. Claude Code also applies that rule to file commands it recognizes in Bash, such as `cat` and `head`, but not to every way a shell can read a file, so don't approve a command that touches that folder.
 
@@ -130,7 +148,7 @@ Every agent is also denied file edits in `~/pmj/repo`, the clone the launcher ru
 
 ## Saving Claude usage
 
-The team shares one Claude Pro plan, so each of these keeps turns and context small. They need Claude Code 2.1.335 or later; `launch.sh start` warns when it's older (`claude update`).
+The team shares one Claude Pro plan, so each of these keeps turns and context small. They need Claude Code 2.1.335 or later, and auto mode needs 2.1.345 or later from 16 February 2027; `launch.sh start` warns below 2.1.345 (`claude update`).
 
 - **Model per agent.** `model` in `agents.toml` is passed as `--model`: Opus for winston, amelia-1, amelia-2, amelia-3 and smithy, Sonnet for the rest. Sonnet 5.5's API price per token is half of Opus 5.5's ($2 and $10 against $4 and $20 per million input and output tokens). `bmad-build-auto` runs its review subagents at the session's model (its `step-04-review.md`), so the Amelias' builds stay on Opus.
 - **No start-up turn.** An agent starts without a prompt and sends no `online` message. It loads its skill when its first message or event of a session arrives.
@@ -146,7 +164,7 @@ How it knows a session is idle: `claude/hooks/activity.sh` runs as a Claude Code
 Agents with `github = true` in `agents.toml` (Sofia and the Amelias) follow `.claude/skills/pmj-ticket-workflow`. Without asking, they may commit, push their own `agent/pmj-<n>-<slug>` or `agent/plan-<slug>` branch, open that branch's PR into the plan's release branch, run tests, and update their own Notion tickets. They never merge a PR and never push to `master`, `versions/*` or `release/*`. Every other agent keeps the step 1 rules: no push, no `gh`, no branch changes.
 
 - **Release branches.** `[plans]` in `agents.toml` maps each Notion Plan to the release branch its PRs target, such as `v2.0.0-landing` to `release/v2.0.0`. The human creates each release branch on GitHub before approving the plan's first ticket, and merges it into `master`.
-- **Pre-push hook.** `launch.sh setup` sets `core.hooksPath` of `~/pmj/repo` to `hooks/`, so every agent worktree runs `hooks/pre-push`. It refuses a push unless the current branch is `agent/pmj-<n>-<slug>` or `agent/plan-<slug>` and the push goes to that same branch without deleting or rewriting it. GitHub's rulesets (T03) enforce the same on the server.
+- **Pre-push hook.** `launch.sh setup` sets `core.hooksPath` of `~/pmj/repo` to `hooks/`, so every agent worktree runs `hooks/pre-push`. It refuses a push unless the current branch is `agent/pmj-<n>-<slug>` or `agent/plan-<slug>` and the push goes to that same branch without deleting or rewriting it. On GitHub, the ruleset "master push protection" refuses every push to `master`, `release/*` and `versions/*` except the human's (D-182).
 - **Slots.** Each workflow agent also gets `~/pmj/slots/<name>` as a working directory (`--add-dir`), where the dispatcher puts its ticket worktrees.
 - **Sofia's plan branch** stays checked out across restarts while it exists on GitHub. Delete it on GitHub after its PR is merged, and her next start returns her worktree to `master`.
 - **Dispatcher.** `dispatcher/` polls Notion and GitHub every 60 seconds, starts Approved tickets on a free Amelia once their dependencies are Done and their Touches are free, and sends the other ticket events. It reverts Approved, Changes Requested and Not Approved After PR when anyone but the human sets them. See `dispatcher/README.md`.

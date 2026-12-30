@@ -87,7 +87,8 @@ Events arrive as `<channel source="pmj-events" type="…" ticket="PMJ-<n>" …>`
 
 ## Everyone
 
-- **Without asking:** read tickets; edit, test, commit and push on the branch the workflow gave you; open that branch's PR; update your own tickets as this skill says.
+- **Without asking:** read tickets; edit, test, commit and push on the branch the workflow gave you; open that branch's PR; update your own tickets as this skill says; run what the ticket needs on this machine.
+- **With your human's yes:** the steps in the "Permission" section of your team rules. Running one opens a permission prompt in their Telegram chat.
 - **Never:** merge a PR; merge anything except `origin/<base>` into your own ticket branch; push to or create `master`, `versions/*` or `release/*`; push with `--force` or `--no-verify`; delete a branch; poll the board on a schedule.
-- **Anything else:** ask your human in Telegram first.
+- **Any other change on GitHub or in Notion:** ask your human in Telegram first.
 - To hand work to another agent, or ask one, use `message_agent`. To reach your human, use Telegram.
