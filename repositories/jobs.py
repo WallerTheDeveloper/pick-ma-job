@@ -3,13 +3,11 @@
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Literal
 from uuid import UUID
 
 import asyncpg
 
-WorkMode = Literal["onsite", "hybrid", "remote"]
-EmploymentType = Literal["full_time", "part_time", "intern", "contract", "temporary", "unknown"]
+from core.models import Candidate, EmploymentType, SearchProfile, WorkMode
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -123,10 +121,9 @@ class JobsRepo:
         )
         if row is None:
             return None
-        remote = row["remote_countries"]
         values = dict(row) | {
             "country_codes": tuple(row["country_codes"]),
-            "remote_countries": None if remote is None else tuple(remote),
+            "remote_countries": _optional_tuple(row["remote_countries"]),
         }
         return Job(**values)
 
@@ -135,11 +132,72 @@ class JobsRepo:
 
         IDs without a job are ignored.
         """
-        # asyncpg has no halfvec codec, so the vectors travel as text.
         await self._db.executemany(
             "UPDATE jobs SET embedding = $2::text::halfvec WHERE id = $1",
-            [
-                (job_id, f"[{','.join(str(float(value)) for value in vector)}]")
-                for job_id, vector in embeddings.items()
-            ],
+            [(job_id, _vector_text(vector)) for job_id, vector in embeddings.items()],
         )
+
+    async def search(
+        self, profile: SearchProfile, query_vector: Sequence[float] | None
+    ) -> list[Candidate]:
+        """Return the jobs that pass every hard filter, most similar first.
+
+        Jobs of equal similarity are sorted newest first, and so are all jobs without a query
+        vector. Jobs without an embedding come last. The profile must be normalized as
+        `SearchService` does it: the values are compared with the stored ones as they are.
+        """
+        # Compares with every job that passes; an index would rank first and filter afterwards.
+        rows = await self._db.fetch(
+            """
+            SELECT id AS job_id, title, company_name AS company, location_text, work_mode,
+                   country_codes, remote_countries,
+                   work_mode = 'remote' AND remote_countries IS NULL AS remote_check_needed,
+                   employment_type,
+                   (effective_posted_at AT TIME ZONE 'UTC')::date AS posted_date,
+                   language, left(description_short, 600) AS snippet, url,
+                   1 - (embedding <=> $1::text::halfvec) AS similarity
+            FROM jobs
+            WHERE language = ANY($2::text[])
+              AND (work_mode <> 'remote' AND country_codes && $3::text[]
+                   OR work_mode = 'remote' AND (remote_countries IS NULL
+                                                OR remote_countries && ARRAY['*', $4::text]))
+              AND company_name_norm <> ALL($5::text[])
+              AND id <> ALL($6::uuid[])
+              AND (cardinality($7::text[]) = 0 OR work_mode = ANY($7::text[]))
+              AND (cardinality($8::text[]) = 0 OR employment_type = 'unknown'
+                   OR employment_type = ANY($8::text[]))
+              AND (cardinality($9::text[]) = 0 OR work_mode = 'remote'
+                   OR country_codes && $9::text[])
+            ORDER BY embedding <=> $1::text::halfvec, effective_posted_at DESC, id
+            LIMIT $10
+            """,
+            None if query_vector is None else _vector_text(query_vector),
+            profile.languages,
+            profile.work_rights_countries,
+            profile.residence_country,
+            profile.blacklist,
+            profile.seen_job_ids,
+            profile.work_modes,
+            profile.employment_types,
+            profile.preferred_countries,
+            profile.limit,
+        )
+        return [
+            Candidate(
+                **dict(row)
+                | {
+                    "country_codes": tuple(row["country_codes"]),
+                    "remote_countries": _optional_tuple(row["remote_countries"]),
+                }
+            )
+            for row in rows
+        ]
+
+
+def _optional_tuple(values: list[str] | None) -> tuple[str, ...] | None:
+    return None if values is None else tuple(values)
+
+
+def _vector_text(vector: Sequence[float]) -> str:
+    """Write a vector as text, because asyncpg has no halfvec codec."""
+    return f"[{','.join(str(float(value)) for value in vector)}]"
