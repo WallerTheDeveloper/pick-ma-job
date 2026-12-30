@@ -94,6 +94,53 @@ for (const { width, height, gap, urlSize, lineSize } of SIZES) {
   })
 }
 
+// Phones narrower than 360 px, and 601 to 736 px, where the field uses its phone layout.
+for (const width of [320, 340, 359, 600, 601, 670, 736]) {
+  test(`the connector URL stays on one line, clear of the button, at ${width} px`, async ({ page, context }) => {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"])
+    await page.setViewportSize({ width, height: 800 })
+    await page.goto("/")
+    await page.evaluate(() => document.fonts.ready)
+    const start = page.locator("#start")
+    const url = start.locator("code")
+    const copy = start.getByRole("button")
+    const expectOneLine = async () => {
+      expect(await lineCount(url)).toBe(1)
+      const [urlRight, copyBox, field] = await Promise.all([textRight(url), boxOf(copy), boxOf(start.locator(".copy-row"))])
+      expect(urlRight).toBeLessThan(copyBox.left)
+      expect(field.height).toBeCloseTo(64, 0)
+    }
+
+    await expectOneLine()
+    await copy.click()
+    await expect(copy).toHaveText("Copied")
+    await expectOneLine()
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width)
+  })
+}
+
+// The message takes two lines up to 353 px.
+for (const width of [320, 353, 360]) {
+  test(`the copy-failure message overlaps nothing at ${width} px`, async ({ page }) => {
+    await page.addInitScript(() => {
+      navigator.clipboard.writeText = () => Promise.reject(new Error("denied"))
+    })
+    await page.setViewportSize({ width, height: 800 })
+    await page.goto("/")
+    await page.evaluate(() => document.fonts.ready)
+    const start = page.locator("#start")
+    await start.getByRole("button").click()
+    const status = start.getByRole("status")
+    await expect(status).toHaveText(/^Couldn't copy\./)
+    const link = start.getByRole("link", { name: "See the six steps" })
+    const [message, field, button] = await Promise.all([status, start.locator(".copy-row"), link].map(boxOf))
+    expect(message.top).toBeGreaterThanOrEqual(field.bottom)
+    expect(message.bottom).toBeLessThanOrEqual(button.top)
+    expect(message.left).toBeGreaterThanOrEqual(0)
+    expect(message.right).toBeLessThanOrEqual(width)
+  })
+}
+
 // The section's CSS holds the footer's height for one, two and three rows of items.
 test("the start section and the footer fill one screen, however the footer wraps", async ({ page }) => {
   await page.goto("/")
