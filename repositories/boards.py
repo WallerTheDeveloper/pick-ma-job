@@ -86,6 +86,11 @@ class BoardsRepo:
         )
         return [Board(**row) for row in rows]
 
+    async def count_by_status(self) -> dict[BoardStatus, int]:
+        """Count the boards by status; a status that no board has is missing."""
+        rows = await self._db.fetch("SELECT status, count(*) AS boards FROM boards GROUP BY status")
+        return {row["status"]: row["boards"] for row in rows}
+
     async def record_success(
         self, board_id: int, http_status: int | None, company_name: str | None = None
     ) -> None:

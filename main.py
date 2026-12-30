@@ -12,11 +12,12 @@ from pathlib import Path
 import asyncpg
 from fastapi import FastAPI
 
-from api.routes import health
+from api.routes import admin, health
 from core.embedding import Embedder
 from core.settings import Settings
 from mcp_server.server import create_mcp_app, create_mcp_server
 from repositories.jobs import JobsRepo
+from services.admin import AdminService
 from services.search import SearchService, load_country_codes
 
 logger = logging.getLogger(__name__)
@@ -28,12 +29,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = Settings()
     app.state.settings = settings
     app.state.pool = await asyncpg.create_pool(settings.database_url, min_size=1, max_size=5)
+    app.state.admin_service = AdminService(app.state.pool, corpus_cap=settings.corpus_cap)
     try:
         app.state.jobs_repo = JobsRepo(app.state.pool)
         app.state.search_service = await _load_search_service(settings, app.state.jobs_repo)
         async with app.state.mcp_server.session_manager.run():
             yield
     finally:
+        await app.state.admin_service.close()
         await app.state.pool.close()
 
 
@@ -59,6 +62,7 @@ def create_app() -> FastAPI:
     version = (Path(__file__).parent / "VERSION").read_text(encoding="utf-8").strip()
     app = FastAPI(title="Pick Ma Job", version=version, lifespan=lifespan)
     app.include_router(health.router)
+    app.include_router(admin.router)
     app.state.mcp_server = create_mcp_server(app.state)
     # As routes, not a mount: a mount at /mcp redirects POST /mcp to /mcp/, and one at the root
     # hides the app's own 404 and 405 responses

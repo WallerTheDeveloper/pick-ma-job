@@ -73,3 +73,54 @@ async def test_the_lock_is_free_again_once_its_connection_returns(
             assert await RunsRepo(first).try_lock_manual()
             assert not await RunsRepo(second).try_lock_manual()
         assert await RunsRepo(second).try_lock_manual()
+
+
+async def test_fail_unfinished(conn: asyncpg.Connection) -> None:
+    repo = RunsRepo(conn)
+    queued, running, done, other = [await repo.create("manual") for _ in range(4)]
+    await repo.start(running.id)
+    await repo.start(done.id)
+    await repo.finish(done.id, "done", {"stored": 3})
+    finished = await repo.get(done.id)
+    assert [await repo.fail_unfinished(run.id, "gone") for run in (queued, running, done)] == [
+        True,
+        True,
+        False,
+    ]
+    for run in (queued, running):
+        failed = await repo.get(run.id)
+        assert failed and failed.finished_at
+        assert (failed.status, failed.error) == ("failed", "gone")
+    assert await repo.get(done.id) == finished
+    assert await repo.get(other.id) == other
+
+
+async def test_latest_unfinished_and_recent(conn: asyncpg.Connection) -> None:
+    repo = RunsRepo(conn)
+    assert await repo.latest_unfinished("manual") is None
+    first, second, third = [await repo.create("manual") for _ in range(3)]
+    cleanup = await repo.create("cleanup")
+    await repo.finish(third.id, "done", {})
+    assert await repo.latest_unfinished("manual") == second
+    await repo.start(second.id)
+    assert await repo.latest_unfinished("manual") == await repo.get(second.id)
+    await repo.finish(second.id, "failed", {})
+    assert await repo.latest_unfinished("manual") == first
+    assert [run.id for run in await repo.list_recent(3)] == [cleanup.id, third.id, second.id]
+
+
+async def test_manual_lock_held(empty_database_url: str) -> None:
+    async with (
+        asyncpg.create_pool(empty_database_url, min_size=2, max_size=2) as pool,
+        pool.acquire() as watching,
+    ):
+        repo = RunsRepo(watching)
+        assert await repo.manual_lock_held() is False
+        async with pool.acquire() as other:
+            await other.execute("SELECT pg_advisory_lock(hashtext('something else'))")
+            # The same number, but as two halves: PostgreSQL counts it as another lock
+            await other.execute("SELECT pg_advisory_lock(-1, hashtext('pipeline_manual'))")
+            assert await repo.manual_lock_held() is False
+            assert await RunsRepo(other).try_lock_manual()  # asking took nothing
+            assert await repo.manual_lock_held() is True
+        assert await repo.manual_lock_held() is False
