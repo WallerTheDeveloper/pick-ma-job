@@ -54,6 +54,55 @@ async def test_other_paths_and_other_agents_rules_do_not_block(client: RobotsCli
 
 @respx.mock
 @pytest.mark.parametrize(
+    ("rules", "path", "allowed"),
+    [
+        ("User-agent: *\nAllow: /v1/\nDisallow: /v1/private", "/v1/private", False),
+        ("User-agent: *\nDisallow: /v1/\nAllow: /v1/jobs", "/v1/jobs", True),
+        ("User-agent: *\nDisallow: /v1/jobs\nAllow: /v1/jobs", "/v1/jobs", True),
+        ("User-agent: *\nDisallow: /v1/*/jobs", "/v1/x/y/jobs", False),
+        ("User-agent: *\nDisallow: /v1/jobs$", "/v1/jobs", False),
+        ("User-agent: *\nDisallow: /v1/\nAllow: /v1/jobs$", "/v1/jobs/1", False),
+        ("User-agent: testbot\nDisallow: /a\n\nUser-agent: TestBot\nDisallow: /b", "/a", False),
+        ("User-agent: testbot\nDisallow: /a\n\nUser-agent: TestBot\nDisallow: /b", "/b", False),
+        (
+            "User-agent: *\nAllow: /\n\nUser-agent: TestBot\nAllow: /v1/\nDisallow: /v1/jobs",
+            "/v1/jobs",
+            False,
+        ),
+        ("User-agent: *\nDisallow: /\n\nUser-agent: TestBot\nDisallow: /b", "/v1/jobs", True),
+        ("User-agent: TestBot/1.0\nDisallow: /", "/v1/jobs", False),
+        ("User-agent: https\nDisallow: /", "/v1/jobs", True),
+    ],
+    ids=[
+        "longest-disallow",
+        "longest-allow",
+        "equal-length",
+        "asterisk",
+        "dollar-at-the-end",
+        "dollar-not-at-the-end",
+        "first-of-two-own-groups",
+        "second-of-two-own-groups",
+        "own-group-disallows",
+        "own-group-allows",
+        "own-group-with-version",
+        "group-named-after-the-url-in-our-header",
+    ],
+)
+async def test_rules_match_as_rfc_9309_defines(
+    client: RobotsClient, rules: str, path: str, allowed: bool
+) -> None:
+    respx.get(ROBOTS).respond(text=rules)
+    page = respx.get(HOST + path).respond(json=[])
+    if allowed:
+        assert await client.get_json(HOST + path) == []
+    else:
+        with pytest.raises(FetchFailed, match="robots.txt disallows"):
+            await client.get_json(HOST + path)
+    assert page.called is allowed
+
+
+@respx.mock
+@pytest.mark.parametrize(
     "answer",
     [
         httpx.Response(500),

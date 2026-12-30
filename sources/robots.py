@@ -6,9 +6,9 @@ from collections import defaultdict
 from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
 from typing import Any
-from urllib.robotparser import RobotFileParser
 
 import httpx
+from protego import Protego
 
 from core.models import FetchResult, RawJob
 from sources.http import FetchFailed, SourceClient
@@ -16,6 +16,8 @@ from sources.http import FetchFailed, SourceClient
 logger = logging.getLogger(__name__)
 
 MAX_ROBOTS_REDIRECTS = 5
+ALLOW_ALL = ""
+DISALLOW_ALL = "User-agent: *\nDisallow: /"
 
 
 class RobotsClient:
@@ -23,15 +25,16 @@ class RobotsClient:
 
     def __init__(self, http: SourceClient, user_agent: str) -> None:
         self._http = http
-        self._user_agent = user_agent
-        self._rules: dict[str, RobotFileParser] = {}
+        # Without the URL after it, which Protego would match to a group named `https`.
+        self._product = user_agent.split()[0]
+        self._rules: dict[str, Protego] = {}
         self._locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
 
     async def get_json(self, url: str) -> Any:
         """Return the decoded body of a 200 response; raise `FetchFailed` otherwise."""
         try:
             rules = await self._rules_for(httpx.URL(url))
-            if not rules.can_fetch(self._user_agent, url):
+            if not rules.can_fetch(url, self._product):
                 raise FetchFailed(f"robots.txt disallows {url}")
             response = await self._http.get(url)
         except (httpx.HTTPError, httpx.InvalidURL) as error:
@@ -43,25 +46,21 @@ class RobotsClient:
         except (ValueError, RecursionError) as error:
             raise FetchFailed(f"invalid JSON from {url}: {error}", 200) from error
 
-    async def _rules_for(self, url: httpx.URL) -> RobotFileParser:
+    async def _rules_for(self, url: httpx.URL) -> Protego:
         robots_url = str(url.copy_with(raw_path=b"/robots.txt", fragment=None))
         async with self._locks[robots_url]:
             if robots_url not in self._rules:
                 self._rules[robots_url] = await self._load(robots_url)
             return self._rules[robots_url]
 
-    async def _load(self, robots_url: str) -> RobotFileParser:
-        rules = RobotFileParser(robots_url)
+    async def _load(self, robots_url: str) -> Protego:
         try:
             response = await self._get_following_redirects(robots_url)
             if response.is_success:
-                text = response.content.decode("utf-8-sig", errors="replace")
-                # The parser ends a group at a blank line; RFC 9309 doesn't.
-                rules.parse([line for line in text.splitlines() if line])
-            elif response.is_client_error:
-                rules.allow_all = True
-            else:
-                raise FetchFailed(f"HTTP {response.status_code}", response.status_code)
+                return Protego.parse(response.content.decode("utf-8-sig", errors="replace"))
+            if response.is_client_error:
+                return Protego.parse(ALLOW_ALL)
+            raise FetchFailed(f"HTTP {response.status_code}", response.status_code)
         except (httpx.HTTPError, httpx.InvalidURL, FetchFailed, ValueError) as error:
             logger.warning(
                 "Skipping the host for this run, can't read %s: %s: %s",
@@ -69,8 +68,7 @@ class RobotsClient:
                 type(error).__name__,
                 error,
             )
-            rules.disallow_all = True
-        return rules
+            return Protego.parse(DISALLOW_ALL)
 
     async def _get_following_redirects(self, url: str) -> httpx.Response:
         response = await self._http.get(url)
