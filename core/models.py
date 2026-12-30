@@ -19,6 +19,7 @@ class RawJob:
     source_posted_at: datetime | None
     description: str | None  # None = not fetched (light mode)
     is_listed: bool
+    source_updated_at: datetime | None = None  # last change at the source, if it says
 
 
 @dataclass(frozen=True, slots=True)
