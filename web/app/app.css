@@ -1130,10 +1130,16 @@
     }
   }
   /* "Copied" is wider than "Copy" and would push the URL onto a second line. The row's gap has room for
-     the few pixels it lacks. Narrower screens can't fit the URL on one line at all. */
-  @media (min-width: 360px) and (max-width: 600px) {
+     the few pixels it lacks. Under 320px it would run under the button instead. */
+  @media (min-width: 320px) and (max-width: 600px) {
     .end code {
       white-space: nowrap;
+    }
+  }
+  /* The copy-failure message takes two lines here, which the gap above the button is too small for. */
+  @media (max-width: 359px) {
+    .end .go {
+      margin-top: 16px;
     }
   }
   @media (max-width: 594px) {
