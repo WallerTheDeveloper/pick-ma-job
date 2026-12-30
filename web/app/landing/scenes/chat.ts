@@ -3,8 +3,6 @@ import { cl, io, lerp } from "@/landing/math"
 
 /** The panel has its full size at this progress. */
 const PANEL_END = 0.14
-/** How much progress an item takes to appear. */
-const ITEM_FADE = 0.05
 
 /**
  * A chat reply that appears item by item, and scrolls inside its panel once it's too long for it.
@@ -37,10 +35,11 @@ export function createChatScene(chapter: HTMLElement): Scene {
     /** Where the last item that shows ends. */
     let bottom = 0
     for (const item of items) {
-      const shown = cl((p - item.at) / ITEM_FADE)
-      item.element.style.opacity = shown.toFixed(3)
-      item.element.style.transform = shown < 1 ? `translateY(${((1 - shown) * 10).toFixed(1)}px)` : ""
-      if (shown > 0) bottom = Math.max(bottom, item.bottom)
+      // The CSS fades it over time. If the fade followed the scroll, text would stay faint where the page stops.
+      const shown = p >= item.at
+      item.element.style.opacity = shown ? "1" : "0"
+      item.element.style.transform = shown ? "" : "translateY(10px)"
+      if (shown) bottom = Math.max(bottom, item.bottom)
     }
 
     // Without motion, the panel is as tall as its content.

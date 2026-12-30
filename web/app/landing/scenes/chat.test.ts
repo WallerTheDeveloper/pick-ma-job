@@ -63,11 +63,17 @@ test("shows the first job and its labels before the others", () => {
   show(0.5)
   expect(panel.style.transform).toBe("translateY(0.0px) scale(1.000)")
   expect(jobs()).toEqual([1, 0, 0, 0])
-  // The last label is still fading in.
-  expect(labels()).toEqual([1, 1, 0.4])
-  show(0.55)
-  expect(jobs()).toEqual([1, 0, 0, 0])
   expect(labels()).toEqual([1, 1, 1])
+})
+
+test("shows an item in full as soon as its point is reached, and hides it again before that", () => {
+  const { show, labels } = setUp()
+  show(0.479)
+  expect(labels()).toEqual([1, 1, 0])
+  show(0.48)
+  expect(labels()).toEqual([1, 1, 1])
+  show(0.479)
+  expect(labels()).toEqual([1, 1, 0])
 })
 
 test("ends with everything on show, scrolled to the closing line", () => {

@@ -98,6 +98,17 @@ async function visitSections(page: Page, atEnd: (id: string) => Promise<void> = 
   }
 }
 
+/** Scrolls to a share of the way through a chapter. */
+async function scrollThrough(page: Page, id: string, share: number) {
+  await page.evaluate(
+    ([id, share]) => {
+      const { top, height } = document.getElementById(id)!.getBoundingClientRect()
+      window.scrollTo(0, window.scrollY + top + share * (height - window.innerHeight))
+    },
+    [id, share] as const,
+  )
+}
+
 async function expectNoSidewaysScroll(page: Page, width: number) {
   // The body clips sideways overflow, so also check what would stick out of it.
   const widths = await page.evaluate(() => [document.documentElement.scrollWidth, document.body.scrollWidth])
@@ -144,6 +155,17 @@ for (const width of [1440, 1280, 768, 390, 360]) {
         await expectNoSidewaysScroll(page, width)
       })
     })
+
+    for (const id of ["chat", "add"]) {
+      test(`with motion, the ${id} chapter is accessible wherever scrolling stops`, async ({ page }) => {
+        test.slow()
+        await page.goto("/")
+        for (let percent = 0; percent <= 100; percent += 10) {
+          await scrollThrough(page, id, percent / 100)
+          await expectAccessible(page, `${id} at ${percent}%`)
+        }
+      })
+    }
 
     test("with reduced motion, the page is accessible and nothing is sticky or scrolls sideways", async ({ page }) => {
       await page.emulateMedia({ reducedMotion: "reduce" })
