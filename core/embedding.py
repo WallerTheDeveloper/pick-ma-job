@@ -6,7 +6,7 @@ from pathlib import Path
 
 import numpy as np
 import onnxruntime as ort
-from tokenizers import Tokenizer, Truncation
+from sentencepiece import SentencePieceProcessor
 
 DIMENSIONS = 384
 PASSAGE_PREFIX = "passage: "
@@ -14,6 +14,12 @@ QUERY_PREFIX = "query: "
 PASSAGE_MAX_TOKENS = 256
 QUERY_MAX_TOKENS = 512
 BATCH_SIZE = 16
+
+# The model's token IDs, which are not the ones in sentencepiece.bpe.model.
+BOS_ID = 0
+EOS_ID = 2
+UNKNOWN_ID = 3
+SPACE_ID = 6
 
 
 def passage_text(title: str, company: str, location_text: str, description_short: str) -> str:
@@ -29,7 +35,7 @@ class Embedder:
 
     def __init__(self, model_dir: Path) -> None:
         model_path = model_dir / "model.onnx"
-        tokenizer_path = model_dir / "tokenizer.json"
+        tokenizer_path = model_dir / "sentencepiece.bpe.model"
         for path in (model_path, tokenizer_path):
             if not path.is_file():
                 raise FileNotFoundError(f"{path} is missing; build it with scripts/build_model.py")
@@ -39,7 +45,7 @@ class Embedder:
         self._session = ort.InferenceSession(
             model_path, options, providers=["CPUExecutionProvider"]
         )
-        self._tokenizer = Tokenizer.from_file(str(tokenizer_path)).compile()
+        self._tokenizer = SentencePieceProcessor(model_file=str(tokenizer_path))
 
     async def embed_passages(self, texts: Sequence[str]) -> np.ndarray:
         """Return one float32 row per text, in order: shape (len(texts), 384)."""
@@ -61,12 +67,21 @@ class Embedder:
         return np.stack([self._embed_one(text, max_tokens) for text in texts])
 
     def _embed_one(self, text: str, max_tokens: int) -> np.ndarray:
-        encoding = self._tokenizer.encode(text, truncation=Truncation(max_tokens), padding=None)
-        mask = np.array([encoding.attention_mask], dtype=np.int64)
+        input_ids = np.array([self._token_ids(text, max_tokens)], dtype=np.int64)
         hidden = self._session.run(
             ["last_hidden_state"],
-            {"input_ids": np.array([encoding.ids], dtype=np.int64), "attention_mask": mask},
+            {"input_ids": input_ids, "attention_mask": np.ones_like(input_ids)},
         )[0][0]
-        weights = mask[0, :, None].astype(np.float32)
-        mean = (hidden * weights).sum(axis=0) / weights.sum()
+        mean = hidden.mean(axis=0)
         return mean / np.linalg.norm(mean)
+
+    def _token_ids(self, text: str, max_tokens: int) -> list[int]:
+        """The model's input for a text, cut to `max_tokens` including both special tokens."""
+        unknown = self._tokenizer.unk_id()
+        ids = [
+            UNKNOWN_ID if piece == unknown else piece + 1 for piece in self._tokenizer.encode(text)
+        ]
+        # sentencepiece drops whitespace at the end; the model's own tokenizer keeps one space.
+        if self._tokenizer.normalize(text + "x").endswith("\u2581x"):
+            ids.append(SPACE_ID)
+        return [BOS_ID, *ids[: max_tokens - 2], EOS_ID]

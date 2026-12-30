@@ -1,17 +1,29 @@
 """The embedding service, on the model that scripts/build_model.py builds."""
 
+import json
 import re
 import socket
+import unicodedata
 from pathlib import Path
 from typing import NoReturn
 
 import numpy as np
 import pytest
 
-from core.embedding import Embedder, passage_text
+from core.embedding import (
+    PASSAGE_MAX_TOKENS,
+    PASSAGE_PREFIX,
+    QUERY_MAX_TOKENS,
+    QUERY_PREFIX,
+    Embedder,
+    passage_text,
+)
 
 MODEL_DIR = Path(__file__).resolve().parents[2] / "models" / "e5-small-int8"
-MODEL_FILES = ("model.onnx", "tokenizer.json")
+MODEL_FILES = ("model.onnx", "sentencepiece.bpe.model")
+
+# Recorded with tokenizers 1.0.0 and the model's tokenizer.json, cut at the same limits.
+RECORDED = json.loads(Path(__file__).with_name("token_ids.json").read_text(encoding="utf-8"))
 
 PASTRY_CHEF = passage_text(
     "Pastry Chef",
@@ -58,6 +70,30 @@ def test_a_missing_model_file(tmp_path: Path, missing: str) -> None:
         Embedder(tmp_path)
     assert str(tmp_path / missing) in str(error.value)
     assert "scripts/build_model.py" in str(error.value)
+
+
+@pytest.mark.parametrize("recorded", RECORDED, ids=lambda recorded: recorded["name"])
+def test_the_recorded_token_ids(embedder: Embedder, recorded: dict) -> None:
+    prefix, max_tokens = {
+        "passage": (PASSAGE_PREFIX, PASSAGE_MAX_TOKENS),
+        "query": (QUERY_PREFIX, QUERY_MAX_TOKENS),
+    }[recorded["kind"]]
+    assert embedder._token_ids(prefix + recorded["text"], max_tokens) == recorded["ids"]
+
+
+# Two deliberate differences from the recorded library, which split decomposed characters
+# into unusual tokens and read "</s>" in a text as the end of the input.
+@pytest.mark.parametrize("text", ["ậ", "한글", "ガパ"])
+def test_decomposed_characters_match_composed_ones(embedder: Embedder, text: str) -> None:
+    decomposed = unicodedata.normalize("NFD", text)
+    assert decomposed != text
+    assert embedder._token_ids(decomposed, 256) == embedder._token_ids(text, 256)
+
+
+@pytest.mark.parametrize("name", ["<s>", "<pad>", "</s>", "<unk>", "<mask>"])
+def test_a_text_cannot_contain_special_tokens(embedder: Embedder, name: str) -> None:
+    ids = embedder._token_ids(f"cook {name} cook", 256)
+    assert not {0, 1, 2, 3, 250001} & set(ids[1:-1])
 
 
 async def test_a_vector_does_not_depend_on_the_other_texts(embedder: Embedder) -> None:

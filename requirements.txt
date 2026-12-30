@@ -12,6 +12,6 @@ httpx==0.29.0
 
 # Embedding and language detection
 onnxruntime==1.32.0
-tokenizers==1.0.0
+sentencepiece==0.2.3
 numpy==2.5.5
 lingua-language-detector>=2.2
