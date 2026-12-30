@@ -43,6 +43,8 @@ def test_repo_roster_has_the_agreed_team() -> None:
     # Opus for the developers, the architect and the toolsmith, Sonnet for the rest (thread decisions, 2026-12-17).
     assert {a.name for a in agents if a.model == "opus"} == {"winston", "amelia-1", "amelia-2", "amelia-3", "smithy"}
     assert {a.name for a in agents if a.model == "sonnet"} == {"lead", "mary", "john", "sally", "sofia", "murat"}
+    # Auto mode starts with one agent (D-178).
+    assert {a.name: a.permission_mode for a in agents if a.permission_mode != "default"} == {"amelia-1": "auto"}
     # Only the designer works in Figma (D-147).
     assert [a.name for a in agents if a.figma] == ["sally"]
 
@@ -58,6 +60,15 @@ def test_bad_models_are_refused(tmp_path: Path, model: str) -> None:
     entry = f'[[agent]]\nname = "a"\ndisplay = "A"\nskill = "bmad"\nrole = "r"\nmodel = "{model}"\n'
     with pytest.raises(roster.RosterError, match="'model'"):
         roster.load_roster(write(tmp_path, entry))
+
+
+def test_permission_mode_defaults_to_default_and_takes_only_known_modes(tmp_path: Path) -> None:
+    entry = '[[agent]]\nname = "a"\ndisplay = "A"\nskill = "bmad"\nrole = "r"\n'
+    assert roster.load_roster(write(tmp_path, entry))[0].permission_mode == "default"
+    assert roster.load_roster(write(tmp_path, entry + 'permission_mode = "auto"\n'))[0].permission_mode == "auto"
+    for bad in ('"bypassPermissions"', '"auto --dangerously-skip-permissions"', "true", '""'):
+        with pytest.raises(roster.RosterError, match="'permission_mode' must be one of default, auto"):
+            roster.load_roster(write(tmp_path, entry + f"permission_mode = {bad}\n"))
 
 
 def test_notion_flag_defaults_to_false_and_must_be_a_boolean(tmp_path: Path) -> None:
@@ -203,10 +214,11 @@ def test_list_output_is_tab_separated(capsys: pytest.CaptureFixture[str]) -> Non
     lines = capsys.readouterr().out.splitlines()
     assert len(lines) == 11
     assert lines[0].split("\t")[:3] == ["lead", "Lead", "bmad"]
-    assert lines[0].split("\t")[4:] == ["no", "no", "8801", "sonnet", "no"]
+    assert lines[0].split("\t")[4:] == ["no", "no", "8801", "sonnet", "no", "default"]
     assert [line.split("\t")[4] for line in lines].count("yes") == 10
     assert [line.split("\t")[0] for line in lines if line.split("\t")[5] == "yes"] == ["sofia", "amelia-1", "amelia-2", "amelia-3"]
     assert [line.split("\t")[0] for line in lines if line.split("\t")[8] == "yes"] == ["sally"]
+    assert [line.split("\t")[0] for line in lines if line.split("\t")[9] == "auto"] == ["amelia-1"]
 
 
 def test_dispatcher_port(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -265,7 +277,8 @@ def settings_for(name: str) -> dict:
 
 def test_workflow_agents_may_push_and_edit_only_their_own_folders() -> None:
     perms = settings_for("amelia-1")
-    assert perms["defaultMode"] == "default"
+    assert perms["defaultMode"] == "auto"
+    assert settings_for("amelia-2")["defaultMode"] == "default"
     assert "Bash(git push -u origin HEAD)" in perms["allow"]
     assert "Bash(gh pr create *)" in perms["allow"]
     assert "mcp__notion__API-patch-page" in perms["allow"]
@@ -305,19 +318,44 @@ def test_other_agents_keep_the_step_1_rules() -> None:
     assert "mcp__notion__API-patch-page" not in perms["allow"]
 
 
+def test_every_agent_asks_first_and_never_stops_processes_by_name() -> None:
+    for name in ("amelia-1", "amelia-2", "john", "sally"):
+        perms = settings_for(name)
+        for rule in ("Bash(sudo *)", "Bash(gh pr edit *)", "Bash(gh pr close *)", "Bash(gh api * -f*)"):
+            assert rule in perms["ask"]
+        for rule in ("Bash(pkill *)", "Bash(killall *)", "Bash(gh pr merge*)", "Bash(git push --force*)"):
+            assert rule in perms["deny"]
+        # A deny or allow rule for the same step would decide before the human is asked.
+        assert not set(perms["ask"]) & set(perms["deny"] + perms["allow"])
+    # In auto mode, a read-only agent's changes in Notion must still ask.
+    assert "mcp__notion__API-patch-page" in settings_for("john")["ask"]
+    assert "mcp__notion__API-patch-page" not in settings_for("amelia-1")["ask"]
+
+
+def test_auto_mode_keeps_claude_codes_own_rules_and_knows_the_agents_folders() -> None:
+    agents = roster.load_roster(ROSTER_FILE)
+    rules = roster.merged_settings(CLAUDE_DIR, roster.find_agent(agents, "amelia-1"), "/w/amelia-1", "/s/amelia-1")["autoMode"]
+    assert set(rules) == {"environment", "allow", "soft_deny", "hard_deny"}
+    # Without "$defaults", a list replaces Claude Code's built-in rules.
+    assert all(entries[0] == "$defaults" for entries in rules.values())
+    assert rules["environment"][-1] == "This agent's own folders: /w/amelia-1 and /s/amelia-1."
+    rules = roster.merged_settings(CLAUDE_DIR, roster.find_agent(agents, "john"), "/w/john", "/s/john")["autoMode"]
+    assert rules["environment"][-1] == "This agent's own folders: /w/john."
+
+
 def test_settings_files_are_valid_json_with_known_keys() -> None:
     import json
 
     session_keys = {
         "enabledPlugins", "disableClaudeAiConnectors", "enableArtifact",
         "syncClaudeAiPlugins", "syncClaudeAiSkills",
-        "awaySummaryEnabled", "promptSuggestionEnabled", "idleCompaction",
+        "awaySummaryEnabled", "promptSuggestionEnabled", "idleCompaction", "autoMode",
     }
     extra_keys = {"agent-settings.json": session_keys, "figma.json": {"enabledPlugins"}}
     for name in ("agent-settings.json", "role-readonly.json", "role-workflow.json", "figma.json"):
         data = json.loads((CLAUDE_DIR / name).read_text(encoding="utf-8"))
         assert set(data) == {"permissions"} | extra_keys.get(name, set())
-        assert set(data["permissions"]) <= {"defaultMode", "allow", "deny"}
+        assert set(data["permissions"]) <= {"allow", "ask", "deny"}
 
 
 def test_agent_sessions_load_only_the_launchers_plugin_and_servers() -> None:
@@ -352,7 +390,7 @@ def test_figma_agents_edit_without_prompts_but_spend_no_credits() -> None:
     # Reads and edits run without a prompt once the human agreed in Telegram (D-148).
     for tool in ("get_metadata", "get_screenshot", "use_figma", "save_file_version"):
         assert figma + tool in perms["allow"]
-    # No wildcard: a tool Figma adds later asks the human first.
+    # No wildcard: a tool Figma adds later isn't allowed by itself.
     assert not [rule for rule in perms["allow"] if rule.startswith(figma) and "*" in rule]
     # Tools that spend Figma AI credits or Weave credits are denied.
     for tool in ("generate_image", "generate_vector_illustration", "weave_run_tool", "weave_run_model"):
@@ -395,6 +433,10 @@ def test_activity_hooks_cover_every_turn_start_and_end(capsys: pytest.CaptureFix
         "Interrupt": f"{script} idle",
     }
     assert settings["hooks"]["PreToolUse"][0]["matcher"] == "*"
+    assert settings["hooks"]["PreToolUse"][1] == {
+        "matcher": "Bash|Edit|Write|NotebookEdit",
+        "hooks": [{"type": "command", "command": "python3 /r/ops/agents/claude/hooks/ask_first.py /p", "timeout": 10}],
+    }
     assert "hooks" not in roster.merged_settings(CLAUDE_DIR, agent, "/p", "/s")
     with pytest.raises(roster.RosterError):
         roster.merged_settings(CLAUDE_DIR, agent, "/p", "/s", hooks_dir="/it's")

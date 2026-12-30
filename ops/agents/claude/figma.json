@@ -25,6 +25,18 @@
       "mcp__plugin_figma_figma__save_file_version",
       "mcp__plugin_figma_figma__upload_assets"
     ],
+    "ask": [
+      "mcp__plugin_figma_figma__create_new_file",
+      "mcp__plugin_figma_figma__create_branch",
+      "mcp__plugin_figma_figma__generate_diagram",
+      "mcp__plugin_figma_figma__generate_figma_design",
+      "mcp__plugin_figma_figma__html_to_figma",
+      "mcp__plugin_figma_figma__send_code_to_figma",
+      "mcp__plugin_figma_figma__add_code_connect_map",
+      "mcp__plugin_figma_figma__send_code_connect_mappings",
+      "mcp__plugin_figma_figma__set_comment_resolved_state",
+      "mcp__plugin_figma_figma__update_library_guidelines"
+    ],
     "deny": [
       "mcp__plugin_figma_figma__generate_image",
       "mcp__plugin_figma_figma__generate_vector_illustration",
