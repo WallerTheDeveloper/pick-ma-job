@@ -1,8 +1,11 @@
 """`BoardsRepo` against a real database."""
 
+from dataclasses import replace
+from datetime import timedelta
+
 import asyncpg
 
-from repositories.boards import BoardsRepo
+from repositories.boards import Board, BoardsRepo
 
 
 async def test_add_and_get(conn: asyncpg.Connection) -> None:
@@ -37,3 +40,51 @@ async def test_rejected_board_without_company_name(conn: asyncpg.Connection) -> 
     board = await BoardsRepo(conn).add("ashby", "spam", None, "rejected")
     assert board is not None
     assert board.company_name is None
+
+
+async def test_list_active_is_least_recently_fetched_first(conn: asyncpg.Connection) -> None:
+    repo = BoardsRepo(conn)
+    for slug, status, hours_ago in (
+        ("recent", "active", 1),
+        ("old", "active", 5),
+        ("new", "active", None),
+        ("unverified", "unverified", 9),
+        ("rejected", "rejected", None),
+    ):
+        await repo.add("ashby", slug, None, status)
+        if hours_ago is not None:
+            await conn.execute(
+                "UPDATE boards SET last_fetch_at = now() - $2::interval WHERE slug = $1",
+                slug,
+                timedelta(hours=hours_ago),
+            )
+    boards = await repo.list_active()
+    assert [board.slug for board in boards] == ["new", "old", "recent"]
+    assert boards[0] == await repo.get("ashby", "new")
+
+
+async def test_record_success(conn: asyncpg.Connection, board: Board) -> None:
+    repo = BoardsRepo(conn)
+    other = await repo.add("ashby", "other", None, "active")
+    now = await conn.fetchval("SELECT now()")
+    await repo.record_failure(board.id, 500, 3)
+    await repo.record_success(board.id, 200)
+    success = replace(board, last_fetch_at=now, last_success_at=now, last_http_status=200)
+    assert await repo.get("greenhouse", "acme") == success
+    await repo.record_success(board.id, 200, "Acme Labs")
+    assert await repo.get("greenhouse", "acme") == replace(success, company_name="Acme Labs")
+    assert await repo.get("ashby", "other") == other
+
+
+async def test_record_failure_unverifies_at_the_limit(
+    conn: asyncpg.Connection, board: Board
+) -> None:
+    repo = BoardsRepo(conn)
+    now = await conn.fetchval("SELECT now()")
+    failed = replace(board, last_fetch_at=now, last_http_status=500, consecutive_failures=1)
+    await repo.record_failure(board.id, 500, 2)
+    assert await repo.get("greenhouse", "acme") == failed
+    await repo.record_failure(board.id, None, 2)
+    assert await repo.get("greenhouse", "acme") == replace(
+        failed, last_http_status=None, consecutive_failures=2, status="unverified"
+    )

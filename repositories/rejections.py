@@ -1,5 +1,6 @@
 """Queries on `ingest_rejections`, the postings that ingestion turned down."""
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -62,3 +63,23 @@ class RejectionsRepo:
             external_id,
         )
         return Rejection(**row) if row else None
+
+    async def of_board(self, board_id: int) -> dict[str, Rejection]:
+        """Return a board's rejections by external ID."""
+        rows = await self._db.fetch(
+            """
+            SELECT board_id, external_id, url, reason, source_updated_at, rejected_at
+            FROM ingest_rejections
+            WHERE board_id = $1
+            """,
+            board_id,
+        )
+        return {row["external_id"]: Rejection(**row) for row in rows}
+
+    async def delete(self, board_id: int, external_ids: Sequence[str]) -> None:
+        """Delete the board's rejections of these postings, if there are any."""
+        await self._db.execute(
+            "DELETE FROM ingest_rejections WHERE board_id = $1 AND external_id = ANY($2::text[])",
+            board_id,
+            external_ids,
+        )
