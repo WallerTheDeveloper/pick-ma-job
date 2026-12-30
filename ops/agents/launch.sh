@@ -393,7 +393,7 @@ cmd_set_github_app() {
     say "Removed the old GH_TOKEN from $ENV_FILE. Revoke it on GitHub too."
   fi
   say "Delete $key: the agents use their own copy."
-  say "Restart the dispatcher and the workflow agents to use it: launch.sh restart dispatcher sofia amelia-1 amelia-2"
+  say "Restart the dispatcher and the workflow agents to use it: launch.sh restart dispatcher sofia amelia-1 amelia-2 amelia-3"
 }
 
 cmd_set_token() {
