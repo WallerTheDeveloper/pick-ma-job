@@ -117,7 +117,16 @@
    It waits 2 s for the animated one, and shows after that in case the script never loads. */
 @layer components {
   .motion .wordmark > svg:not(.pmj-logo) {
-    animation: wordmark-wait 2s step-end backwards;
+    animation: script-wait 2s step-end backwards;
+  }
+}
+
+/* The page arrives with the chapters at their end, which would flash when a link opens it at one of them.
+   So with motion on, they wait for the engine's `live`, and show after 4 s in case the script never loads.
+   On slow 4G the script starts about 1.7 s after the first paint. */
+@layer components {
+  .motion:not(.live) :is(.chat, .typed, .pvs li) {
+    animation: script-wait 4s step-end backwards;
   }
 }
 
@@ -547,7 +556,8 @@
 }
 
 /* The mock-up of Claude's settings. The scene puts `on` on one screen, and `m1` to `m3`, `side` and
-   `ton` on the mock-up. Without JavaScript the last screen shows, as the scene would leave it. */
+   `ton` on the mock-up. Without JavaScript the last screen shows, as the scene would leave it. Until the
+   scene starts, the screen that it starts from shows. */
 @layer components {
   .mock {
     position: relative;
@@ -597,7 +607,8 @@
     margin-left: 12px;
   }
   .side .mside .hl,
-  html:not(.js) .mside .hl {
+  html:not(.js) .mside .hl,
+  .still:not(.live) .mside .hl {
     background: var(--secondary);
     color: var(--foreground);
   }
@@ -616,7 +627,9 @@
     transition: opacity 0.25s;
   }
   .scr.on,
-  html:not(.js) .scr[data-s="chat"] {
+  html:not(.js) .scr[data-s="chat"],
+  .motion:not(.live) .scr[data-s="start"],
+  .still:not(.live) .scr[data-s="chat"] {
     opacity: 1;
   }
   .mh {
@@ -717,7 +730,8 @@
   .m1 .menu.a1,
   .m2 .menu.a2,
   .m3 .menu.a3,
-  html:not(.js) .menu {
+  html:not(.js) .menu,
+  .still:not(.live) .menu {
     opacity: 1;
   }
   .dlg {
@@ -808,11 +822,13 @@
     transition: transform 0.2s;
   }
   .ton .tog,
-  html:not(.js) .tog {
+  html:not(.js) .tog,
+  .still:not(.live) .tog {
     background: var(--primary);
   }
   .ton .tog::after,
-  html:not(.js) .tog::after {
+  html:not(.js) .tog::after,
+  .still:not(.live) .tog::after {
     background: var(--primary-foreground);
     transform: translateX(16px);
   }
@@ -835,7 +851,7 @@
     pointer-events: none;
     transition: box-shadow 0.15s;
   }
-  .js .cur {
+  .live .cur {
     display: block;
   }
   .cur.clk {
@@ -1132,7 +1148,7 @@
   }
 }
 
-@keyframes wordmark-wait {
+@keyframes script-wait {
   from {
     visibility: hidden;
   }

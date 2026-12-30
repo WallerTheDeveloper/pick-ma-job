@@ -46,6 +46,23 @@ async function expectNothingClipped(page: Page) {
   }
 }
 
+/** Holds back the site's scripts, except the inline ones, until the returned function is called. */
+async function holdScripts(page: Page) {
+  let release = () => {}
+  const released = new Promise<void>((resolve) => (release = resolve))
+  await page.route("**/*.js", async (route) => {
+    await released
+    await route.continue()
+  })
+  return release
+}
+
+/** Opens the page at a chapter while its scripts are missing, so its load event may never come. */
+async function openChapter(page: Page, id: string) {
+  await page.goto(`/#${id}`, { waitUntil: "commit" })
+  await expect(page.locator(`#${id} h2`)).toBeInViewport()
+}
+
 async function expectSetupDone(page: Page) {
   const add = page.locator("#add")
   await expectOpacity(add.locator('.scr[data-s="chat"]'), 1, "1")
@@ -169,6 +186,58 @@ for (const width of [1280, 360]) {
       const extras = page.locator(".hd .note, .hd .copy-l, .tag .more")
       await expect(extras).toHaveCount(5)
       await expect(extras.filter({ visible: true })).toHaveCount(phone ? 0 : 5)
+    })
+
+    for (const [id, finished, count] of [
+      ["chat", ".chat [data-at]", 10],
+      ["ask", ".typed .part > :first-child", 8],
+      ["private", ".pvs li", 3],
+    ] as const) {
+      test(`a direct link to #${id} doesn't show its end before the script starts`, async ({ page }) => {
+        const release = await holdScripts(page)
+        await openChapter(page, id)
+        const parts = page.locator(`#${id} ${finished}`)
+        await expect(parts).toHaveCount(count)
+        await expect(parts.filter({ visible: true })).toHaveCount(0)
+        release()
+        await expect(page.locator("html")).toHaveClass(/\blive\b/)
+        if (id === "ask") await expect(page.locator(".typed .rest").first()).toHaveText("Find me jobs.")
+        else await expectOpacity(parts, count, "0")
+        await expect(page.locator(id === "chat" ? ".chat" : `#${id} ${finished}`).last()).toHaveCSS("visibility", "visible")
+      })
+    }
+
+    for (const [reducedMotion, screen] of [
+      ["no-preference", "start"],
+      ["reduce", "chat"],
+    ] as const) {
+      test(`the mock-up isn't blank before the script starts, with motion "${reducedMotion}"`, async ({ page }) => {
+        await page.emulateMedia({ reducedMotion })
+        const release = await holdScripts(page)
+        await openChapter(page, "add")
+        const shown = page.locator(`#add .scr[data-s="${screen}"]`)
+        const others = page.locator(`#add .scr:not([data-s="${screen}"])`)
+        await expectOpacity(shown, 1, "1")
+        await expectOpacity(others, 6, "0")
+        if (screen === "chat") await expectSetupDone(page)
+        release()
+        // The scene starts from the same screen.
+        await expect(shown).toHaveClass(/\bon\b/)
+        await expectOpacity(shown, 1, "1")
+        await expectOpacity(others, 6, "0")
+      })
+    }
+
+    test("the chapters show their content if the script never loads", async ({ page }) => {
+      await page.route("**/*.js", (route) => route.abort())
+      await openChapter(page, "chat")
+      const content = page.locator(".chat [data-at], .typed .part > :first-child, .pvs li")
+      await expect(content).toHaveCount(21)
+      // It waits for the script for a few seconds first.
+      await expect(content.filter({ visible: true })).toHaveCount(21, { timeout: 10_000 })
+      await expectOpacity(content, 21, "1")
+      await expect(page.locator(".typed")).toHaveText(MESSAGE)
+      await expectOpacity(page.locator('#add .scr[data-s="start"]'), 1, "1")
     })
 
     test("with reduced motion every chapter is at its end", async ({ page }) => {
