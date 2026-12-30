@@ -28,7 +28,8 @@ const SNAP = 0.0004
  * scroll position. Returns the cleanup.
  *
  * The mode comes from the class that the head script put on `<html>`, so that it always matches the
- * CSS. Without `motion`, every scene stays at its end.
+ * CSS. Without `motion`, every scene stays at its end. The class `live`, added here, ends the CSS's stand-in
+ * for the scenes.
  */
 export function startLanding(els: LandingElements, scenes: readonly Scene[]): () => void {
   const { chapters, start, links, chapterName } = els
@@ -97,6 +98,7 @@ export function startLanding(els: LandingElements, scenes: readonly Scene[]): ()
   // Older browsers don't have it.
   void (document.fonts as FontFaceSet | undefined)?.ready?.then(measure)
   measure()
+  document.documentElement.classList.add("live")
 
   return () => {
     stopped = true
