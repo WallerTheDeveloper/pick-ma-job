@@ -234,6 +234,7 @@ def test_repo_plans_map_each_plan_to_its_release_branch(capsys: pytest.CaptureFi
         "v2.0.0-landing": "release/v2.0.0",
         "v2.0.0-prototype": "release/v2.0.0",
         "agent-test": "release/agent-test",
+        "agent-team": "release/agent-team",
     }
     assert roster.load_plans(ROSTER_FILE) == expected
     assert roster.main(["plans", str(ROSTER_FILE)]) == 0
