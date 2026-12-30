@@ -20,8 +20,8 @@ function ctx(fetchImpl: typeof fetch) {
 }
 
 describe('message_agent routing', () => {
-  test('lists message_agent, clear_context, add_backlog and propose_decision', () => {
-    expect(TOOLS.map((t) => t.name)).toEqual(['message_agent', 'clear_context', 'add_backlog', 'propose_decision'])
+  test('lists message_agent, clear_context, keep_context, add_backlog and propose_decision', () => {
+    expect(TOOLS.map((t) => t.name)).toEqual(['message_agent', 'clear_context', 'keep_context', 'add_backlog', 'propose_decision'])
   })
 
   test('POSTs to the dispatcher with the secret and the session agent as sender', async () => {
@@ -86,6 +86,25 @@ describe('clear_context', () => {
     expect(result.content[0].text).toBe(
       'not cleared: the dispatcher refused it (503): the dispatcher does not run agent sessions (PMJ_MANAGE_AGENTS=0)',
     )
+  })
+})
+
+describe('keep_context', () => {
+  test("asks the dispatcher to keep the session's own agent's context", async () => {
+    const { calls, impl } = fakeFetch(200, 'kept')
+    const result = await callTool('keep_context', { from: 'mallory' }, ctx(impl))
+    expect(result).toEqual({ content: [{ type: 'text', text: 'Your context stays. The dispatcher told your human.' }] })
+    expect(calls[0].url).toBe('http://127.0.0.1:8790/keep-request')
+    expect(JSON.parse(calls[0].init.body as string)).toEqual({ from: 'john' })
+  })
+
+  test('reports a clear that is already on its way', async () => {
+    const { impl } = fakeFetch(409, 'your context is already being cleared, once this turn ends')
+    const result = await callTool('keep_context', {}, ctx(impl))
+    expect(result).toEqual({
+      content: [{ type: 'text', text: 'not kept: the dispatcher refused it (409): your context is already being cleared, once this turn ends' }],
+      isError: true,
+    })
   })
 })
 

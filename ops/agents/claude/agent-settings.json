@@ -13,6 +13,7 @@
     "allow": [
       "mcp__pmj-events__message_agent",
       "mcp__pmj-events__clear_context",
+      "mcp__pmj-events__keep_context",
       "mcp__pmj-events__add_backlog",
       "mcp__pmj-events__propose_decision",
       "mcp__plugin_telegram_telegram__*",
