@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Launcher, parseActivity, type CommandResult } from '../src/control.ts'
 import { Notion, paragraphs } from '../src/notion.ts'
-import { botTokenReader, summarize, Telegram } from '../src/telegram.ts'
+import { botTokenReader, CLEAR_BUTTON, KEEP_BUTTON, summarize, Telegram } from '../src/telegram.ts'
 
 const TOKEN = '123456:' + 'A'.repeat(35)
 let dirs: string[] = []
@@ -73,18 +73,49 @@ describe('Telegram', () => {
 
   test('summarize counts the human, ignores strangers and spots a lone /clear', () => {
     expect(summarize([], HUMAN)).toBeNull()
-    expect(summarize([update(3, 111, '/clear'), update(4, 222, 'hi')], HUMAN)).toEqual({ lastId: 4, fromHuman: 1, onlyClear: true })
+    expect(summarize([update(3, 111, '/clear'), update(4, 222, 'hi')], HUMAN)).toEqual({ lastId: 4, fromHuman: 1, onlyContext: true })
     expect(summarize([update(5, 111, '/clear@mary_bot'), update(6, 111, 'hello')], HUMAN)).toEqual({
       lastId: 6,
       fromHuman: 2,
-      onlyClear: false,
+      onlyContext: false,
     })
-    expect(summarize([update(7, 222, '/clear')], HUMAN)).toEqual({ lastId: 7, fromHuman: 0, onlyClear: false })
+    expect(summarize([update(7, 222, '/clear')], HUMAN)).toEqual({ lastId: 7, fromHuman: 0, onlyContext: false })
     expect(summarize([{ update_id: 8, callback_query: { from: { id: 111 } } }], HUMAN)).toEqual({
       lastId: 8,
       fromHuman: 1,
-      onlyClear: false,
+      onlyContext: false,
     })
+  })
+
+  test('summarize takes a press on a button like /clear, but not a sentence that holds its text', () => {
+    const only = (...texts: string[]) => summarize(texts.map((text, i) => update(i + 1, 111, text)), HUMAN)?.onlyContext
+    expect(only(CLEAR_BUTTON)).toBe(true)
+    expect(only(KEEP_BUTTON, '/clear')).toBe(true)
+    expect(only('Clear context and start PMJ-9')).toBe(false)
+    expect(only(KEEP_BUTTON, 'why did the build fail?')).toBe(false)
+  })
+
+  test('tell shows buttons, takes them away, and can be silent', async () => {
+    const bodies: Record<string, unknown>[] = []
+    const fetchImpl = (async (_url: string, init: RequestInit) => {
+      bodies.push(JSON.parse(String(init.body)))
+      return new Response(JSON.stringify({ ok: true, result: {} }))
+    }) as unknown as typeof fetch
+    const telegram = new Telegram(HUMAN, () => TOKEN, fetchImpl, 'https://t')
+    await telegram.tell('mary', 'Clear?', { buttons: [CLEAR_BUTTON, KEEP_BUTTON] })
+    await telegram.tell('mary', 'Cleared.', { buttons: [], silent: true })
+    expect(bodies).toEqual([
+      {
+        chat_id: HUMAN,
+        text: 'Clear?',
+        reply_markup: {
+          keyboard: [[{ text: 'Clear context' }, { text: 'Continue conversation' }]],
+          is_persistent: true,
+          resize_keyboard: true,
+        },
+      },
+      { chat_id: HUMAN, text: 'Cleared.', reply_markup: { remove_keyboard: true }, disable_notification: true },
+    ])
   })
 
   test('botTokenReader reads a mode 600 .env only', () => {
@@ -113,7 +144,7 @@ describe('Telegram', () => {
       return new Response(JSON.stringify({ ok: true, result }))
     }) as unknown as typeof fetch
     const telegram = new Telegram(HUMAN, (agent) => (agent === 'mary' ? TOKEN : null), fetchImpl, 'https://t')
-    expect(await telegram.pending('mary')).toEqual({ lastId: 9, fromHuman: 1, onlyClear: false })
+    expect(await telegram.pending('mary')).toEqual({ lastId: 9, fromHuman: 1, onlyContext: false })
     await telegram.confirm('mary', 9)
     await telegram.tell('mary', 'Starting Mary.')
     expect(await telegram.pending('john')).toBeNull()

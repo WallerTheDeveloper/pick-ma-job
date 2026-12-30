@@ -14,7 +14,14 @@ import { parseEnvFile } from './config.ts'
 
 const TIMEOUT_MS = 10_000
 const BOT_TOKEN = /^[0-9]{1,20}:[A-Za-z0-9_-]{20,100}$/
-const CLEAR = /^\/clear(@[A-Za-z0-9_]{1,64})?$/i
+/**
+ * The buttons after a ticket (D-181). They are a reply keyboard, not inline buttons: pressing one
+ * sends its text as an ordinary message, which reaches the agent through its plugin. An inline
+ * button's callback would reach only the bot's poller, the plugin, which doesn't know it.
+ */
+export const CLEAR_BUTTON = 'Clear context'
+export const KEEP_BUTTON = 'Continue conversation'
+const ABOUT_CONTEXT = new RegExp(`^(/clear(@[A-Za-z0-9_]{1,64})?|${CLEAR_BUTTON}|${KEEP_BUTTON})$`, 'i')
 
 type Json = Record<string, any>
 
@@ -24,8 +31,15 @@ export type Pending = {
   lastId: number
   /** How many updates come from the human. */
   fromHuman: number
-  /** Every update from the human is the text message /clear. */
-  onlyClear: boolean
+  /** Every update from the human is /clear or a press on one of the buttons. */
+  onlyContext: boolean
+}
+
+export type TellOptions = {
+  /** Shows these buttons below the chat until others replace them; [] takes them away. */
+  buttons?: string[]
+  /** Without a notification sound. */
+  silent?: boolean
 }
 
 export type TelegramPort = {
@@ -34,7 +48,7 @@ export type TelegramPort = {
   /** Drops every update up to and including lastId. */
   confirm(agent: string, lastId: number): Promise<void>
   /** Sends the human a message from the agent's bot. */
-  tell(agent: string, text: string): Promise<void>
+  tell(agent: string, text: string, options?: TellOptions): Promise<void>
 }
 
 export class TelegramError extends Error {}
@@ -53,15 +67,15 @@ export function summarize(updates: Json[], humanId: string): Pending | null {
   if (updates.length === 0) return null
   let lastId = 0
   let fromHuman = 0
-  let onlyClear = true
+  let onlyContext = true
   for (const update of updates) {
     if (typeof update.update_id === 'number') lastId = Math.max(lastId, update.update_id)
     if (senderOf(update) !== humanId) continue
     fromHuman++
     const text = update.message?.text
-    if (typeof text !== 'string' || !CLEAR.test(text.trim())) onlyClear = false
+    if (typeof text !== 'string' || !ABOUT_CONTEXT.test(text.trim())) onlyContext = false
   }
-  return { lastId, fromHuman, onlyClear: fromHuman > 0 && onlyClear }
+  return { lastId, fromHuman, onlyContext: fromHuman > 0 && onlyContext }
 }
 
 /** Reads TELEGRAM_BOT_TOKEN from ~/.config/pmj-agents/telegram/<agent>/.env, a mode 600 file. */
@@ -125,9 +139,21 @@ export class Telegram implements TelegramPort {
     await this.call(token, 'getUpdates', { offset: lastId + 1, timeout: 0, limit: 1 })
   }
 
-  async tell(agent: string, text: string): Promise<void> {
+  async tell(agent: string, text: string, { buttons, silent }: TellOptions = {}): Promise<void> {
     const token = this.tokenFor(agent)
     if (!token) return
-    await this.call(token, 'sendMessage', { chat_id: this.humanId, text })
+    // https://core.telegram.org/bots/api#replykeyboardmarkup
+    const markup =
+      buttons === undefined
+        ? undefined
+        : buttons.length === 0
+          ? { remove_keyboard: true }
+          : { keyboard: [buttons.map((button) => ({ text: button }))], is_persistent: true, resize_keyboard: true }
+    await this.call(token, 'sendMessage', {
+      chat_id: this.humanId,
+      text,
+      ...(markup ? { reply_markup: markup } : {}),
+      ...(silent ? { disable_notification: true } : {}),
+    })
   }
 }

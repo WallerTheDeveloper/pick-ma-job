@@ -1,6 +1,7 @@
 // The channel's tools. They call the dispatcher on this machine:
 //   message_agent  a message to another agent
 //   clear_context  clear this agent's own context once the current turn ends
+//   keep_context   keep this agent's own context after a ticket
 //   add_backlog    keep unfinished work as an Agent ticket in Draft
 //   propose_decision  add a decision as Proposed, or an open question as Open, to Notion Decisions
 
@@ -44,8 +45,15 @@ export const TOOLS = [
   {
     name: 'clear_context',
     description:
-      'Clear your own conversation context. Call it only when your human sends /clear in Telegram. ' +
+      'Clear your own conversation context. Call it only when your human sends /clear or "Clear context" in Telegram. ' +
       'The dispatcher types /clear into your session once this turn ends; events that arrive meanwhile wait for it.',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'keep_context',
+    description:
+      'Keep your own conversation context after a ticket. Call it only when your human sends "Continue conversation" in Telegram. ' +
+      'The dispatcher tells your human, and gives no new ticket to you until your context is cleared.',
     inputSchema: { type: 'object', properties: {} },
   },
   {
@@ -115,6 +123,18 @@ export async function callTool(name: string, args: unknown, ctx: ToolContext): P
         return { content: [{ type: 'text', text: 'Your context is cleared once this turn ends.' }] }
       } catch (err) {
         return failure('not cleared', err, ctx)
+      }
+    case 'keep_context':
+      try {
+        await postToDispatcher(
+          dispatcherEndpoint(ctx.dispatcherUrl, '/keep-request'),
+          ctx.secret,
+          { from: ctx.agentName },
+          ctx.fetchImpl,
+        )
+        return { content: [{ type: 'text', text: 'Your context stays. The dispatcher told your human.' }] }
+      } catch (err) {
+        return failure('not kept', err, ctx)
       }
     case 'add_backlog':
       try {
