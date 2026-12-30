@@ -55,6 +55,7 @@ async def test_a_full_run(
         rejected=0,
         failed=0,
         failed_index_pages=0,
+        index_stopped_early=False,
     )
     assert repo.statuses() == {
         ("ashby", "acme"): "active",
@@ -163,10 +164,48 @@ async def test_a_failed_index_page_does_not_stop_the_run(
 
     fake_index.fault = fault
     report = await seed_boards(index, client, repo, 2)
-    assert report.failed_index_pages == 2
+    assert (report.failed_index_pages, report.index_stopped_early) == (2, False)
     assert f"index page 1 for {HOST} failed" in caplog.text
     assert "index pages for jobs.ashbyhq.com failed" in caplog.text
     assert [slug for _, slug in repo.rows] == ["a1", "a3", "a4"]
+
+
+async def test_three_failed_pages_in_a_row_stop_the_index_but_not_the_checks(
+    index: CommonCrawlIndex,
+    client: RobotsClient,
+    repo: MemoryBoardsRepo,
+    fake_index: FakeIndex,
+    board_apis: FakeBoardApis,
+) -> None:
+    fake_index.pages[NEWEST, HOST] = [board_urls(f"a{page}") for page in range(8)]
+    fake_index.pages[OLDER, HOST] = [board_urls("older")]
+    fake_index.pages[NEWEST, "jobs.ashbyhq.com"] = [["https://jobs.ashbyhq.com/unread"]]
+    asked: list[tuple[str, str, int | None]] = []
+
+    def fault(crawl_id: str, host: str, page: int | None) -> httpx.Response | None:
+        asked.append((crawl_id, host, page))
+        return httpx.Response(403) if page in (1, 2, 4, 5, 6) else None
+
+    fake_index.fault = fault
+    report = await seed_boards(index, client, repo, 2)
+    # Page 3 answers, so the two failures before it don't count towards the three.
+    assert asked == [(NEWEST, HOST, page) for page in (None, 0, 1, 2, 3, 4, 5, 6)]
+    assert (report.failed_index_pages, report.index_stopped_early) == (5, True)
+    assert report.slugs_per_host == {host: 2 if host == HOST else 0 for host in BOARD_HOSTS}
+    assert repo.statuses() == {("greenhouse", "a0"): "active", ("greenhouse", "a3"): "active"}
+
+
+async def test_failed_page_counts_stop_the_index_across_hosts(
+    index: CommonCrawlIndex,
+    client: RobotsClient,
+    repo: MemoryBoardsRepo,
+    fake_index: FakeIndex,
+) -> None:
+    fake_index.fault = lambda *_: httpx.Response(403)
+    report = await seed_boards(index, client, repo, 2)
+    assert len(fake_index.requests) == 4  # the crawl list and three page counts
+    assert (report.failed_index_pages, report.index_stopped_early) == (3, True)
+    assert report.new == 0
 
 
 async def test_resume_and_second_run_on_the_database(

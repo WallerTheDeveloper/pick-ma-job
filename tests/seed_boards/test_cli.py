@@ -45,6 +45,15 @@ def test_reads_two_crawls_and_logs_the_report(
     assert not [record for record in caplog.records if record.name == "httpx"]
 
 
+def test_the_report_says_if_the_index_was_not_read_to_the_end(
+    fake_index: FakeIndex, caplog: pytest.LogCaptureFixture
+) -> None:
+    fake_index.fault = lambda *_: httpx.Response(403)
+    cli.main(["seed-boards"])
+    assert "Failed index pages: 3" in caplog.messages
+    assert "not read to the end" in caplog.messages[-1]
+
+
 def test_exits_with_1_if_the_crawl_list_cannot_be_read(
     router: respx.MockRouter, caplog: pytest.LogCaptureFixture
 ) -> None:

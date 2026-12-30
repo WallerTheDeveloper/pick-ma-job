@@ -20,6 +20,7 @@ BOARD_HOSTS: dict[str, Ats] = {
     "jobs.ashbyhq.com": "ashby",
 }
 PROGRESS_EVERY = 100
+MAX_FAILED_PAGES_IN_A_ROW = 3
 UNSTORED_BOARD_ID = 0  # the fetchers only echo and log it
 
 
@@ -33,6 +34,26 @@ class SeedReport:
     rejected: int
     failed: int
     failed_index_pages: int
+    index_stopped_early: bool
+
+
+@dataclass(slots=True)
+class _IndexFailures:
+    """Counts failed index requests; a page count that fails is one failed page."""
+
+    total: int = 0
+    in_a_row: int = 0
+
+    def record_failure(self) -> None:
+        self.total += 1
+        self.in_a_row += 1
+
+    def record_success(self) -> None:
+        self.in_a_row = 0
+
+    @property
+    def should_stop(self) -> bool:
+        return self.in_a_row >= MAX_FAILED_PAGES_IN_A_ROW
 
 
 async def seed_boards(
@@ -40,21 +61,29 @@ async def seed_boards(
 ) -> SeedReport:
     """Store every board of the newest crawls that isn't stored yet.
 
-    A board that can't be checked is left out, so the next run tries it again. Raises
-    `CommonCrawlError` if the list of crawls can't be read.
+    A board that can't be checked is left out, so the next run tries it again. After
+    `MAX_FAILED_PAGES_IN_A_ROW` the rest of the index is skipped and the boards found so far are
+    checked. Raises `CommonCrawlError` if the list of crawls can't be read.
     """
     crawls = await index.newest_crawls(crawl_count)
     logger.info("Reading the indexes of %s", ", ".join(crawl.id for crawl in crawls))
 
     slugs_per_host: dict[str, int] = {}
     found: set[tuple[Ats, str]] = set()
-    failed_pages = 0
+    failures = _IndexFailures()
     for host, ats in BOARD_HOSTS.items():
         slugs: set[str] = set()
         for crawl in crawls:
-            failed_pages += await _collect_slugs(index, crawl, host, slugs)
+            if failures.should_stop:
+                break
+            await _collect_slugs(index, crawl, host, slugs, failures)
         slugs_per_host[host] = len(slugs)
         found.update((ats, slug) for slug in slugs)
+
+    if failures.should_stop:
+        logger.warning(
+            "Stopped reading the index after %d failed pages in a row", failures.in_a_row
+        )
 
     new = [board for board in sorted(found) if await repo.get(*board) is None]
     logger.info("Checking %d new boards, %d are stored already", len(new), len(found) - len(new))
@@ -73,34 +102,36 @@ async def seed_boards(
         active=counts["active"],
         rejected=counts["rejected"],
         failed=counts[None],
-        failed_index_pages=failed_pages,
+        failed_index_pages=failures.total,
+        index_stopped_early=failures.should_stop,
     )
 
 
-async def _collect_slugs(index: CommonCrawlIndex, crawl: Crawl, host: str, slugs: set[str]) -> int:
-    """Add the host's slugs in one crawl to `slugs`; return how many pages failed."""
+async def _collect_slugs(
+    index: CommonCrawlIndex, crawl: Crawl, host: str, slugs: set[str], failures: _IndexFailures
+) -> None:
+    """Add the host's slugs in one crawl to `slugs`, until `failures` says to stop."""
     try:
         page_count = await index.count_pages(crawl, host)
     except CommonCrawlError as error:
         logger.warning("Counting the index pages for %s failed: %s", host, error)
-        return 1
-    failed = 0
+        failures.record_failure()
+        return
+    failures.record_success()
+    read = 0
     for page in range(page_count):
         try:
             urls = await index.read_page(crawl, host, page)
         except CommonCrawlError as error:
             logger.warning("Reading index page %d for %s failed: %s", page, host, error)
-            failed += 1
+            failures.record_failure()
+            if failures.should_stop:
+                break
         else:
+            failures.record_success()
+            read += 1
             slugs.update(slug for url in urls if (slug := board_slug(url)) is not None)
-    logger.info(
-        "Read %d of %d index pages for %s in %s",
-        page_count - failed,
-        page_count,
-        host,
-        crawl.id,
-    )
-    return failed
+    logger.info("Read %d of %d index pages for %s in %s", read, page_count, host, crawl.id)
 
 
 async def _fetch(client: RobotsClient, ats: Ats, slug: str) -> FetchResult:

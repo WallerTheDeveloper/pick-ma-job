@@ -77,6 +77,8 @@ def _log_report(report: SeedReport) -> None:
         report.failed,
     )
     logger.info("Failed index pages: %d", report.failed_index_pages)
+    if report.index_stopped_early:
+        logger.warning("The index was not read to the end, so boards are missing; run again later")
 
 
 if __name__ == "__main__":
