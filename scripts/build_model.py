@@ -39,7 +39,7 @@ logger = logging.getLogger("build_model")
 
 REPO_ID = "intfloat/multilingual-e5-small"
 REVISION = "614241f622f53c4eeff9890bdc4f31cfecc418b3"
-SOURCE_FILES = ("config.json", "model.safetensors", "tokenizer.json")
+SOURCE_FILES = ("config.json", "model.safetensors", "sentencepiece.bpe.model")
 OUTPUT_DIR = Path(__file__).resolve().parent.parent / "models" / "e5-small-int8"
 MAX_TOKENS = 512
 MAX_DIFFERENCE = 1e-3
@@ -132,8 +132,9 @@ def build(output_dir: Path) -> None:
             per_channel=True,
             reduce_range=True,  # avoids int16 saturation on x86 CPUs without VNNI
         )
-        (source_dir / "tokenizer.json").rename(built_dir / "tokenizer.json")
-        names = ("model.onnx", "tokenizer.json")
+        tokenizer = "sentencepiece.bpe.model"
+        (source_dir / tokenizer).rename(built_dir / tokenizer)
+        names = ("model.onnx", tokenizer)
         sums = "".join(
             f"{hashlib.sha256((built_dir / name).read_bytes()).hexdigest()}  {name}\n"
             for name in names
@@ -143,6 +144,8 @@ def build(output_dir: Path) -> None:
         output_dir.mkdir(exist_ok=True)
         for name in (*names, "SHA256SUMS"):
             (built_dir / name).replace(output_dir / name)
+        # Earlier versions of this script shipped this file.
+        (output_dir / "tokenizer.json").unlink(missing_ok=True)
     logger.info("Wrote %s", output_dir)
 
 
