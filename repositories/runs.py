@@ -79,6 +79,19 @@ class RunsRepo:
         )
         return int(status.split()[-1])
 
+    async def fail_unfinished(self, run_id: int, error: str) -> bool:
+        """Mark the run as failed unless it has ended already; return whether that was needed."""
+        status = await self._db.execute(
+            """
+            UPDATE pipeline_runs
+            SET status = 'failed', finished_at = now(), error = $2
+            WHERE id = $1 AND status IN ('queued', 'running')
+            """,
+            run_id,
+            error,
+        )
+        return status != "UPDATE 0"
+
     async def try_lock_manual(self) -> bool:
         """Take the lock that lets one manual run at a time work, unless another one has it.
 
@@ -86,6 +99,21 @@ class RunsRepo:
         closed or returned to its pool, so a killed process can't leave it behind.
         """
         return await self._db.fetchval("SELECT pg_try_advisory_lock(hashtext('pipeline_manual'))")
+
+    async def manual_lock_held(self) -> bool:
+        """Return whether a manual run is at work, without taking its lock even for a moment."""
+        # PostgreSQL shows the 64-bit key of the lock as two halves.
+        return await self._db.fetchval(
+            """
+            SELECT EXISTS (
+                SELECT FROM pg_locks
+                WHERE locktype = 'advisory' AND granted AND objsubid = 1
+                  AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+                  AND ((classid::bigint << 32) | objid::bigint)
+                      = hashtext('pipeline_manual')::bigint
+            )
+            """
+        )
 
     async def finish(
         self,
@@ -116,5 +144,35 @@ class RunsRepo:
             WHERE id = $1
             """,
             run_id,
+        )
+        return _to_run(row) if row else None
+
+    async def list_recent(self, limit: int) -> list[PipelineRun]:
+        """Return the newest runs of every kind, newest first."""
+        rows = await self._db.fetch(
+            """
+            SELECT id, kind, status, started_at, finished_at, counts::text AS counts, error
+            FROM pipeline_runs
+            ORDER BY id DESC
+            LIMIT $1
+            """,
+            limit,
+        )
+        return [_to_run(row) for row in rows]
+
+    async def latest_unfinished(self, kind: RunKind) -> PipelineRun | None:
+        """Return the kind's newest run that is stored as queued or running.
+
+        Its process may be dead: the status alone doesn't prove that the run goes on.
+        """
+        row = await self._db.fetchrow(
+            """
+            SELECT id, kind, status, started_at, finished_at, counts::text AS counts, error
+            FROM pipeline_runs
+            WHERE kind = $1 AND status IN ('queued', 'running')
+            ORDER BY id DESC
+            LIMIT 1
+            """,
+            kind,
         )
         return _to_run(row) if row else None

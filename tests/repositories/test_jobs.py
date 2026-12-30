@@ -8,7 +8,7 @@ import asyncpg
 import pytest
 
 from repositories.boards import Board, BoardsRepo
-from repositories.jobs import Job, JobsRepo, JobText, NewJob, Posting, StoredPosting
+from repositories.jobs import Job, JobCounts, JobsRepo, JobText, NewJob, Posting, StoredPosting
 
 DAY = timedelta(days=1)
 
@@ -303,3 +303,17 @@ async def test_list_without_embedding(conn: asyncpg.Connection, new_job: NewJob)
     rest = await repo.list_without_embedding(2, after=ids[1])
     assert [job.id for job in rest] == ids[2:]
     assert await repo.list_without_embedding(2, after=ids[2]) == []
+
+
+async def test_counts(conn: asyncpg.Connection, new_job: NewJob, other_board: Board) -> None:
+    repo = JobsRepo(conn)
+    assert await repo.counts() == JobCounts(total=0, by_language={}, by_work_mode={}, by_ats={})
+    await repo.upsert(new_job)
+    await repo.upsert(replace(new_job, external_id="43", language="de"))
+    await repo.upsert(replace(new_job, board_id=other_board.id, work_mode="remote"))
+    assert await repo.counts() == JobCounts(
+        total=3,
+        by_language={"en": 2, "de": 1},
+        by_work_mode={"hybrid": 2, "remote": 1},
+        by_ats={"greenhouse": 2, "ashby": 1},
+    )

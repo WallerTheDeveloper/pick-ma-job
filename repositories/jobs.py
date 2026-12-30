@@ -8,6 +8,7 @@ from uuid import UUID
 import asyncpg
 
 from core.models import Candidate, EmploymentType, SearchProfile, WorkMode
+from repositories.boards import Ats
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -70,6 +71,16 @@ class JobText:
     company_name: str
     location_text: str
     description_short: str
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class JobCounts:
+    """How many jobs are stored. Values that no job has are missing."""
+
+    total: int
+    by_language: Mapping[str, int]
+    by_work_mode: Mapping[WorkMode, int]
+    by_ats: Mapping[Ats, int]
 
 
 class JobsRepo:
@@ -154,6 +165,35 @@ class JobsRepo:
             "remote_countries": _optional_tuple(row["remote_countries"]),
         }
         return Job(**values)
+
+    async def counts(self) -> JobCounts:
+        """Count the jobs in one scan, so that the numbers agree while a run changes them."""
+        rows = await self._db.fetch(
+            """
+            SELECT CASE WHEN GROUPING(jobs.language) = 0 THEN 'language'
+                        WHEN GROUPING(jobs.work_mode) = 0 THEN 'work_mode'
+                        WHEN GROUPING(boards.ats) = 0 THEN 'ats'
+                        ELSE 'total' END AS grouped_by,
+                   COALESCE(jobs.language, jobs.work_mode, boards.ats) AS value,
+                   count(*) AS jobs
+            FROM jobs JOIN boards ON boards.id = jobs.board_id
+            GROUP BY GROUPING SETS ((), (jobs.language), (jobs.work_mode), (boards.ats))
+            """
+        )
+        counts: dict[str, dict[str | None, int]] = {
+            "total": {},
+            "language": {},
+            "work_mode": {},
+            "ats": {},
+        }
+        for row in rows:
+            counts[row["grouped_by"]][row["value"]] = row["jobs"]
+        return JobCounts(
+            total=counts["total"][None],
+            by_language=counts["language"],
+            by_work_mode=counts["work_mode"],
+            by_ats=counts["ats"],
+        )
 
     async def stored_postings(self, board_id: int) -> dict[str, StoredPosting]:
         """Return the board's stored jobs by external ID."""

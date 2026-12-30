@@ -88,3 +88,12 @@ async def test_record_failure_unverifies_at_the_limit(
     assert await repo.get("greenhouse", "acme") == replace(
         failed, last_http_status=None, consecutive_failures=2, status="unverified"
     )
+
+
+async def test_count_by_status(conn: asyncpg.Connection) -> None:
+    repo = BoardsRepo(conn)
+    assert await repo.count_by_status() == {}
+    await repo.add("greenhouse", "one", None, "active")
+    await repo.add("ashby", "one", None, "active")
+    await repo.add("ashby", "two", None, "rejected")
+    assert await repo.count_by_status() == {"active": 2, "rejected": 1}
