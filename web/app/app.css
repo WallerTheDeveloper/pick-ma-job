@@ -504,6 +504,12 @@
     gap: 14px;
     font-size: 15px;
   }
+  /* Not before `live`, or a page opened at the chapter would fade the hidden items out first. */
+  .motion.live .cin [data-at] {
+    transition:
+      opacity 0.25s,
+      transform 0.25s;
+  }
   .you {
     justify-self: end;
     max-width: 88%;
