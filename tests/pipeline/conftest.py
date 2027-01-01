@@ -4,6 +4,7 @@ import asyncio
 import json
 from collections.abc import AsyncIterator, Iterator, Sequence
 from contextlib import asynccontextmanager
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -62,13 +63,14 @@ class FakeBoardApis:
 
     def __init__(self) -> None:
         self.boards: dict[str, list[dict[str, Any]] | int | Exception] = {}
+        self.robots = httpx.Response(404)  # of both hosts
         self.names: dict[str, str | int] = {}  # Greenhouse's; an int is an HTTP status
         self.fetched: list[str] = []
         self.names_asked: list[str] = []
 
     def answer(self, request: httpx.Request) -> httpx.Response:
         if request.url.path == "/robots.txt":
-            return httpx.Response(404)
+            return self.robots
         parts = request.url.path.strip("/").split("/")  # v1/boards/x[/jobs], posting-api/.../x
         slug = parts[2]
         if request.url.host == GREENHOUSE_API and len(parts) == 3:
@@ -170,6 +172,19 @@ class Pipeline:
         assert board is not None
         return board
 
+    async def unverify(self, slug: str, fetched_ago: timedelta) -> None:
+        """Make a board unverified after three failures, the last one `fetched_ago`."""
+        await self.pool.execute(
+            """
+            UPDATE boards
+            SET status = 'unverified', consecutive_failures = 3, last_http_status = 404,
+                last_fetch_at = now() - $2::interval
+            WHERE slug = $1
+            """,
+            slug,
+            fetched_ago,
+        )
+
     async def titles(self) -> list[str]:
         rows = await self.pool.fetch("SELECT title FROM jobs ORDER BY title")
         return [row["title"] for row in rows]
@@ -185,6 +200,20 @@ class Pipeline:
         """The reason of each rejection by external ID."""
         rows = await self.pool.fetch("SELECT external_id, reason FROM ingest_rejections")
         return {row["external_id"]: row["reason"] for row in rows}
+
+
+# Ways a fetch can fail that say nothing about the board: the answer to the request for
+# robots.txt, the board's own one, and the HTTP status that is stored for it.
+OUTAGES = [
+    pytest.param(httpx.Response(500), [], None, id="robots-unreadable"),
+    pytest.param(httpx.Response(200, text="User-agent: *\nDisallow: /"), [], None,
+                 id="robots-disallows"),
+    pytest.param(httpx.Response(404), httpx.ConnectError("no route"), None, id="no-route"),
+    pytest.param(httpx.Response(404), httpx.ReadTimeout("slow"), None, id="timeout"),
+    pytest.param(httpx.Response(404), 429, 429, id="429"),
+    pytest.param(httpx.Response(404), 500, 500, id="500"),
+    pytest.param(httpx.Response(404), 503, 503, id="503"),
+]  # fmt: skip
 
 
 def assert_counts_add_up(run: PipelineRun) -> None:

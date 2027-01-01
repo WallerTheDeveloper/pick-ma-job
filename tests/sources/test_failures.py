@@ -32,8 +32,9 @@ def mock_api(host: str) -> respx.Route:
     return respx.route(host=host)
 
 
-def assert_failed(result: FetchResult, http_status: int | None) -> None:
+def assert_failed(result: FetchResult, http_status: int | None, *, outage: bool = False) -> None:
     assert (result.board_id, result.ok, result.http_status) == (7, False, http_status)
+    assert result.outage is outage
     assert result.jobs == []
     assert result.error
 
@@ -53,7 +54,7 @@ async def test_a_server_error_on_every_attempt(
 ) -> None:
     fetch, host = source
     route = mock_api(host).respond(500)
-    assert_failed(await fetch(client, 7, "acme"), 500)
+    assert_failed(await fetch(client, 7, "acme"), 500, outage=True)
     assert route.call_count == 4
 
 
@@ -65,8 +66,21 @@ async def test_no_response(
     fetch, host = source
     mock_api(host).mock(side_effect=error)
     result = await fetch(client, 7, "acme")
-    assert_failed(result, None)
+    assert_failed(result, None, outage=True)
     assert type(error).__name__ in (result.error or "")
+
+
+@respx.mock
+async def test_an_answer_that_cannot_be_decoded(
+    client: RobotsClient, source: tuple[Fetch, str]
+) -> None:
+    fetch, host = source
+    mock_api(host).respond(
+        200, stream=httpx.ByteStream(b"not gzip"), headers={"Content-Encoding": "gzip"}
+    )
+    result = await fetch(client, 7, "acme")
+    assert_failed(result, None)
+    assert "DecodingError" in (result.error or "")
 
 
 @respx.mock
@@ -118,7 +132,7 @@ async def test_a_disallowing_robots_txt(client: RobotsClient, source: tuple[Fetc
     fetch, host = source
     robots = respx.get(f"https://{host}/robots.txt").respond(text="User-agent: *\nDisallow: /")
     for slug in ("acme", "other"):
-        assert_failed(await fetch(client, 7, slug), None)
+        assert_failed(await fetch(client, 7, slug), None, outage=True)
     assert robots.call_count == len(respx.calls) == 1
 
 
@@ -155,7 +169,7 @@ async def test_a_retry_after_beyond_the_limit(
 ) -> None:
     fetch, host = source
     route = mock_api(host).respond(429, headers={"Retry-After": "3600"})
-    assert_failed(await fetch(client, 7, "acme"), 429)
+    assert_failed(await fetch(client, 7, "acme"), 429, outage=True)
     assert route.call_count == 1
 
 

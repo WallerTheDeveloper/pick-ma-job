@@ -42,14 +42,16 @@ async def test_rejected_board_without_company_name(conn: asyncpg.Connection) -> 
     assert board.company_name is None
 
 
-async def test_list_active_is_least_recently_fetched_first(conn: asyncpg.Connection) -> None:
+async def test_list_due_is_least_recently_fetched_first(conn: asyncpg.Connection) -> None:
     repo = BoardsRepo(conn)
     for slug, status, hours_ago in (
         ("recent", "active", 1),
         ("old", "active", 5),
         ("new", "active", None),
-        ("unverified", "unverified", 9),
-        ("rejected", "rejected", None),
+        ("unverified", "unverified", 3),
+        ("unverified-recent", "unverified", 2),
+        ("unverified-new", "unverified", None),
+        ("rejected", "rejected", 9),
     ):
         await repo.add("ashby", slug, None, status)
         if hours_ago is not None:
@@ -58,8 +60,8 @@ async def test_list_active_is_least_recently_fetched_first(conn: asyncpg.Connect
                 slug,
                 timedelta(hours=hours_ago),
             )
-    boards = await repo.list_active()
-    assert [board.slug for board in boards] == ["new", "old", "recent"]
+    boards = await repo.list_due(timedelta(hours=3))
+    assert [board.slug for board in boards] == ["new", "old", "unverified", "recent"]
     assert boards[0] == await repo.get("ashby", "new")
 
 
@@ -87,6 +89,29 @@ async def test_record_failure_unverifies_at_the_limit(
     await repo.record_failure(board.id, None, 2)
     assert await repo.get("greenhouse", "acme") == replace(
         failed, last_http_status=None, consecutive_failures=2, status="unverified"
+    )
+
+
+async def test_record_success_activates_only_an_unverified_board(
+    conn: asyncpg.Connection,
+) -> None:
+    repo = BoardsRepo(conn)
+    for status, after in (("unverified", "active"), ("rejected", "rejected")):
+        board = await repo.add("ashby", status, None, status)
+        assert board is not None
+        await repo.record_success(board.id, 200)
+        stored = await repo.get("ashby", status)
+        assert stored is not None
+        assert stored.status == after
+
+
+async def test_record_outage_keeps_the_failures(conn: asyncpg.Connection, board: Board) -> None:
+    repo = BoardsRepo(conn)
+    now = await conn.fetchval("SELECT now()")
+    await repo.record_failure(board.id, 404, 3)
+    await repo.record_outage(board.id, 503)
+    assert await repo.get("greenhouse", "acme") == replace(
+        board, last_fetch_at=now, last_http_status=503, consecutive_failures=1
     )
 
 

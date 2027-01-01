@@ -1,7 +1,7 @@
 """Queries on `boards`, the company job boards that are fetched."""
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Literal
 
 import asyncpg
@@ -73,16 +73,21 @@ class BoardsRepo:
         )
         return Board(**row) if row else None
 
-    async def list_active(self) -> list[Board]:
-        """Return the active boards, least recently fetched first and new ones before all."""
+    async def list_due(self, retry_after: timedelta) -> list[Board]:
+        """Return the active boards and the unverified ones last fetched `retry_after` ago or more.
+
+        The least recently fetched come first, and new ones before all.
+        """
         rows = await self._db.fetch(
             """
             SELECT id, ats, slug, company_name, status, source, last_fetch_at,
                    last_success_at, last_http_status, consecutive_failures, created_at
             FROM boards
             WHERE status = 'active'
+               OR (status = 'unverified' AND last_fetch_at <= now() - $1::interval)
             ORDER BY last_fetch_at NULLS FIRST, id
-            """
+            """,
+            retry_after,
         )
         return [Board(**row) for row in rows]
 
@@ -94,12 +99,16 @@ class BoardsRepo:
     async def record_success(
         self, board_id: int, http_status: int | None, company_name: str | None = None
     ) -> None:
-        """Record a fetch that worked just now, and the company's name if one is given."""
+        """Record a fetch that worked just now, and the company's name if one is given.
+
+        An unverified board becomes active again.
+        """
         await self._db.execute(
             """
             UPDATE boards
             SET last_fetch_at = now(), last_success_at = now(), last_http_status = $2,
-                consecutive_failures = 0, company_name = COALESCE($3, company_name)
+                consecutive_failures = 0, company_name = COALESCE($3, company_name),
+                status = CASE WHEN status = 'unverified' THEN 'active' ELSE status END
             WHERE id = $1
             """,
             board_id,
@@ -123,4 +132,12 @@ class BoardsRepo:
             board_id,
             http_status,
             failure_limit,
+        )
+
+    async def record_outage(self, board_id: int, http_status: int | None) -> None:
+        """Record a fetch that failed just now for a reason that says nothing about the board."""
+        await self._db.execute(
+            "UPDATE boards SET last_fetch_at = now(), last_http_status = $2 WHERE id = $1",
+            board_id,
+            http_status,
         )

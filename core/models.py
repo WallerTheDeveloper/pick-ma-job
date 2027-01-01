@@ -41,7 +41,8 @@ class FetchResult:
     """The outcome of fetching one board.
 
     Check `ok`, never the length of `jobs`: a failed fetch has no jobs either,
-    and must not be read as "this board is empty".
+    and must not be read as "this board is empty". If `outage` is True, the failure
+    says nothing about the board either.
     """
 
     board_id: int
@@ -49,6 +50,7 @@ class FetchResult:
     http_status: int | None
     jobs: list[RawJob]
     error: str | None
+    outage: bool = False
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
