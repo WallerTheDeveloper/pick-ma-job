@@ -3,6 +3,8 @@
 #
 #   scripts/fetch_geonames.sh [target-dir]   # default: $GEONAMES_DIR, then data/geonames
 #
+# A change to this script, or new place files, needs a higher RULES_VERSION in core/checks.py.
+#
 # Data (c) GeoNames, https://www.geonames.org, licensed under CC BY 4.0.
 set -euo pipefail
 
