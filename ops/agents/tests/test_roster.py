@@ -43,8 +43,8 @@ def test_repo_roster_has_the_agreed_team() -> None:
     # Opus for the developers, the architect and the toolsmith, Sonnet for the rest (thread decisions, 2026-12-17).
     assert {a.name for a in agents if a.model == "opus"} == {"winston", "amelia-1", "amelia-2", "amelia-3", "smithy"}
     assert {a.name for a in agents if a.model == "sonnet"} == {"lead", "mary", "john", "sally", "sofia", "murat"}
-    # Auto mode starts with one agent (D-178).
-    assert {a.name: a.permission_mode for a in agents if a.permission_mode != "default"} == {"amelia-1": "auto"}
+    # Every agent runs in auto mode (D-178).
+    assert {a.permission_mode for a in agents} == {"auto"}
     # Only the designer works in Figma (D-147).
     assert [a.name for a in agents if a.figma] == ["sally"]
 
@@ -69,6 +69,17 @@ def test_permission_mode_defaults_to_default_and_takes_only_known_modes(tmp_path
     for bad in ('"bypassPermissions"', '"auto --dangerously-skip-permissions"', "true", '""'):
         with pytest.raises(roster.RosterError, match="'permission_mode' must be one of default, auto"):
             roster.load_roster(write(tmp_path, entry + f"permission_mode = {bad}\n"))
+
+
+@pytest.mark.parametrize("line, mode", [("", "default"), ('permission_mode = "auto"\n', "auto")])
+def test_permission_mode_reaches_the_launcher_and_the_settings(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], line: str, mode: str
+) -> None:
+    path = write(tmp_path, '[[agent]]\nname = "a"\ndisplay = "A"\nskill = "bmad"\nrole = "r"\n' + line)
+    assert roster.main(["list", str(path)]) == 0
+    assert capsys.readouterr().out.splitlines()[0].split("\t")[9] == mode
+    settings = roster.merged_settings(CLAUDE_DIR, roster.load_roster(path)[0], "/home/pmj/pmj/agents/a", "/home/pmj/pmj/slots/a")
+    assert settings["permissions"]["defaultMode"] == mode
 
 
 def test_notion_flag_defaults_to_false_and_must_be_a_boolean(tmp_path: Path) -> None:
@@ -214,11 +225,11 @@ def test_list_output_is_tab_separated(capsys: pytest.CaptureFixture[str]) -> Non
     lines = capsys.readouterr().out.splitlines()
     assert len(lines) == 11
     assert lines[0].split("\t")[:3] == ["lead", "Lead", "bmad"]
-    assert lines[0].split("\t")[4:] == ["no", "no", "8801", "sonnet", "no", "default"]
+    assert lines[0].split("\t")[4:] == ["no", "no", "8801", "sonnet", "no", "auto"]
     assert [line.split("\t")[4] for line in lines].count("yes") == 10
     assert [line.split("\t")[0] for line in lines if line.split("\t")[5] == "yes"] == ["sofia", "amelia-1", "amelia-2", "amelia-3"]
     assert [line.split("\t")[0] for line in lines if line.split("\t")[8] == "yes"] == ["sally"]
-    assert [line.split("\t")[0] for line in lines if line.split("\t")[9] == "auto"] == ["amelia-1"]
+    assert [line.split("\t")[0] for line in lines if line.split("\t")[9] != "auto"] == []
 
 
 def test_dispatcher_port(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -278,7 +289,6 @@ def settings_for(name: str) -> dict:
 def test_workflow_agents_may_push_and_edit_only_their_own_folders() -> None:
     perms = settings_for("amelia-1")
     assert perms["defaultMode"] == "auto"
-    assert settings_for("amelia-2")["defaultMode"] == "default"
     assert "Bash(git push -u origin HEAD)" in perms["allow"]
     assert "Bash(gh pr create *)" in perms["allow"]
     assert "mcp__notion__API-patch-page" in perms["allow"]

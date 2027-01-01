@@ -22,7 +22,7 @@ import {
   type Editor,
   type Ticket,
 } from './rules.ts'
-import type { AgentEvent, ClearRequest, State } from './state.ts'
+import type { AgentEvent, ClearRequest, OpenContext, State } from './state.ts'
 import { decisionRef, type DecisionPage, type TicketPage } from './notion.ts'
 import { CLEAR_BUTTON, KEEP_BUTTON, type TelegramPort } from './telegram.ts'
 
@@ -105,6 +105,8 @@ function message(err: unknown): string {
 export class Dispatcher {
   readonly state: State
   private tickets = new Map<string, Ticket>()
+  /** When the last read of the board began, in milliseconds. */
+  private boardReadAt = 0
   private lock: Promise<unknown> = Promise.resolve()
   lastTick: string | null = null
   /** tmux windows that ran at the last look. */
@@ -116,6 +118,8 @@ export class Dispatcher {
   private startFailed = new Set<string>()
   /** Agent -> the Telegram update the human was last told "Starting" about. */
   private wakeTold = new Map<string, number>()
+  /** Agents whose bot couldn't send the buttons: only maintain tries again, not every second. */
+  private buttonsFailed = new Set<string>()
   private quietLogs = new Map<string, number>()
   /** Starts run one at a time, outside the lock: one can take minutes. */
   private startChain: Promise<unknown> = Promise.resolve()
@@ -165,24 +169,11 @@ export class Dispatcher {
   tick(): Promise<void> {
     return this.serialize(async () => {
       await this.refreshRunning()
-      let boardRead = false
-      try {
-        await this.pollNotion()
-        boardRead = true
-      } catch (err) {
-        this.o.log(`Notion poll failed: ${message(err)}`)
-      }
+      await this.readBoard()
       try {
         await this.pollDecisions()
       } catch (err) {
         this.o.log(`Decisions poll failed: ${message(err)}`)
-      }
-      if (boardRead) {
-        try {
-          await this.startQueued()
-        } catch (err) {
-          this.o.log(`starting queued tickets failed: ${message(err)}`)
-        }
       }
       try {
         await this.pollGitHub()
@@ -207,6 +198,22 @@ export class Dispatcher {
   }
 
   // ---- Notion ----
+
+  /** Acts on the board's changes, then starts the tickets that wait for a slot. */
+  private async readBoard(): Promise<void> {
+    this.boardReadAt = this.clock()
+    try {
+      await this.pollNotion()
+    } catch (err) {
+      this.o.log(`Notion poll failed: ${message(err)}`)
+      return
+    }
+    try {
+      await this.startQueued()
+    } catch (err) {
+      this.o.log(`starting queued tickets failed: ${message(err)}`)
+    }
+  }
 
   private async pollNotion(): Promise<void> {
     const pages = await this.o.notion.tickets(this.o.dataSource)
@@ -461,9 +468,11 @@ export class Dispatcher {
 
   // ---- GitHub ----
 
-  private async pollGitHub(): Promise<void> {
+  /** `mergesOnly` looks only at PRs seen before and not yet merged, with one call each, and skips their feedback. */
+  private async pollGitHub(mergesOnly = false): Promise<void> {
     const { state } = this
     for (const [page, assignment] of Object.entries(state.assignments)) {
+      if (mergesOnly && (!assignment.pr || assignment.notified.includes(`merged-${assignment.pr}`))) continue
       const pr = await this.o.github.pullForBranch(assignment.branch)
       if (!pr) continue
       assignment.pr = pr.number
@@ -493,6 +502,7 @@ export class Dispatcher {
         }
         continue
       }
+      if (mergesOnly) continue
       const seen = new Set(state.seenFeedback[page] ?? [])
       const fresh = humanFeedback(await this.o.github.feedback(pr.number), this.o.github.login(), this.o.humanGithubLogins).filter(
         (item) => !seen.has(item.key),
@@ -514,12 +524,18 @@ export class Dispatcher {
   // ---- Sessions: start, clear, stop ----
 
   /**
-   * Runs between ticks, every few seconds: delivers events, types /clear where one waits, sends the
-   * buttons after a ticket, stops idle agents and starts stopped agents that their human wrote to.
+   * Runs between ticks, every few seconds: looks for merged PRs, delivers events, types /clear where
+   * one waits, sends the buttons after a ticket, stops idle agents and starts stopped agents that
+   * their human wrote to.
    */
   maintain(): Promise<void> {
     return this.serialize(async () => {
       if (!(await this.refreshRunning())) return
+      try {
+        await this.pollGitHub(true)
+      } catch (err) {
+        this.quiet('merges', `looking for merged PRs failed: ${message(err)}`)
+      }
       await this.flush()
       if (await this.processClears()) await this.flush()
       await this.offerButtons()
@@ -569,16 +585,46 @@ export class Dispatcher {
     })
   }
 
-  /** True while a clear waits: main.ts then runs clearTick every second, so it lands within seconds. */
-  hasPendingClears(): boolean {
-    return this.o.control !== undefined && Object.keys(this.state.clears).length > 0
+  /**
+   * True when something should happen right after an agent's turn: main.ts asks every second and
+   * then runs turnTick. It only reads the activity files.
+   */
+  hasTurnWork(): boolean {
+    return this.o.control !== undefined && (this.hasPendingClears() || this.ownerTurnEnded() || this.buttonsDue())
   }
 
-  /** Only the clears: types /clear into sessions whose turn has ended, and confirms the ones typed. */
-  clearTick(): Promise<void> {
+  private hasPendingClears(): boolean {
+    return Object.keys(this.state.clears).length > 0
+  }
+
+  /** Whether a ticket's owner ended a turn since the last read of the board. It may have changed its ticket. */
+  private ownerTurnEnded(): boolean {
+    return Object.values(this.state.assignments).some(({ agent }) => {
+      const activity = this.o.control!.activity(agent)
+      return activity?.state === 'idle' && activity.at > this.boardReadAt
+    })
+  }
+
+  /** Whether the turn that saved unfinished work has ended for a context whose human has no buttons yet. */
+  private buttonsDue(): boolean {
+    return Object.entries(this.state.openContexts).some(
+      ([agent, open]) => !this.buttonsFailed.has(agent) && !open.asked && this.saved(agent, open),
+    )
+  }
+
+  /**
+   * The part of maintain that follows an agent's turn: reads the board when a ticket's owner may have
+   * changed it, types and confirms clears, and sends the buttons after a ticket.
+   */
+  turnTick(): Promise<void> {
     return this.serialize(async () => {
-      if (!this.hasPendingClears() || !(await this.refreshRunning())) return
+      if (!this.hasTurnWork() || !(await this.refreshRunning())) return
+      if (this.ownerTurnEnded()) {
+        await this.readBoard()
+        await this.flush()
+      }
       if (await this.processClears()) await this.flush()
+      await this.offerButtons()
       this.o.save(this.state)
     })
   }
@@ -677,6 +723,7 @@ export class Dispatcher {
         `Your context stays open: once this turn ends, your human gets the buttons "${CLEAR_BUTTON}" and "${KEEP_BUTTON}".`,
       meta: { page: ticket.id },
     })
+    this.buttonsFailed.delete(owner)
     state.openContexts[owner] = {
       ticket: ref,
       page: ticket.id,
@@ -713,6 +760,17 @@ export class Dispatcher {
     })
   }
 
+  /** Whether the agent saved the unfinished work of its open context: the turn ticket_closed started has ended. */
+  private saved(agent: string, open: OpenContext): boolean {
+    if (this.state.outbox.some((entry) => entry.agent === agent)) return false
+    return open.savedAt !== null || this.turnEnded(agent, this.saveAskedAt(agent, open))
+  }
+
+  /** When the agent was last sent an event since its ticket closed, in milliseconds. */
+  private saveAskedAt(agent: string, open: OpenContext): number {
+    return Math.max(Date.parse(open.since), Date.parse(this.state.lastDelivered[agent] ?? '') || 0)
+  }
+
   /** Sends the buttons for each open context, once the turn that saved unfinished work has ended. */
   private async offerButtons(): Promise<void> {
     const { state } = this
@@ -725,12 +783,10 @@ export class Dispatcher {
         if (open.asked) await this.note(agent, `${this.display(agent)} was stopped. Its next conversation starts with a fresh context.`)
         continue
       }
-      if (open.asked || state.outbox.some((entry) => entry.agent === agent)) continue
+      if (open.asked || !this.saved(agent, open)) continue
       if (open.savedAt === null) {
-        const since = Math.max(Date.parse(open.since), Date.parse(state.lastDelivered[agent] ?? '') || 0)
-        if (!this.turnEnded(agent, since)) continue
         const activity = this.o.control!.activity(agent)
-        if (activity !== null && activity.at > since) open.savedAt = activity.at
+        if (activity !== null && activity.at > this.saveAskedAt(agent, open)) open.savedAt = activity.at
       }
       const idle = this.idleMinutes()
       try {
@@ -741,7 +797,9 @@ export class Dispatcher {
           { buttons: [CLEAR_BUTTON, KEEP_BUTTON] },
         )
         open.asked = true
+        this.buttonsFailed.delete(agent)
       } catch (err) {
+        this.buttonsFailed.add(agent)
         this.quiet(`buttons-${agent}`, `sending the buttons through ${agent}'s bot failed: ${message(err)}`)
       }
     }

@@ -1,6 +1,6 @@
 # pmj-dispatcher
 
-A small Bun program with no LLM. Every 60 seconds it reads the Notion Tickets database and the agents' pull requests, applies the team's rules in plain code, and sends events to the agents' `pmj-events` channels (`../channel/`). It also routes agents' `message_agent` calls to each other, and runs the agents' sessions: it starts an agent when it is needed, clears its context when its human asks or its next ticket starts, and stops it when it has been idle for an hour.
+A small Bun program with no LLM. Every 60 seconds it reads the Notion Tickets database and the agents' pull requests, applies the team's rules in plain code, and sends events to the agents' `pmj-events` channels (`../channel/`). Between those polls it looks for merged pull requests every 10 seconds, and reads the board right after each turn of an agent that owns a ticket. It also routes agents' `message_agent` calls to each other, and runs the agents' sessions: it starts an agent when it is needed, clears its context when its human asks or its next ticket starts, and stops it when it has been idle for an hour.
 
 The rules it enforces are in `src/rules.ts`, and the workflow the agents follow is `.claude/skills/pmj-ticket-workflow`.
 
@@ -21,7 +21,7 @@ The dispatcher acts only on tickets with Origin = Agent. It compares each status
 | The human sets Not Approved After PR | `pr_not_approved` to the owning developer. |
 | Done | Delete the untracked files in the worktree's `_bmad-output/`, remove the ticket's worktree (the branch stays), free the slot, look at the queue again. Then clear contexts (below). |
 | Dropped while a developer owns it | `ticket_dropped` to the developer, then as for Done. |
-| The ticket's PR is merged | `pr_merged` to the owner, once. |
+| The ticket's PR is merged | `pr_merged` to the owner, once. Checked every 10 seconds (`PMJ_WAKE_SECONDS`) once a poll has seen the PR. |
 | New comments or reviews on the PR by a person who can write to the repo, not the agents | `pr_comment` to the owner, with the text. |
 | The PR targets another branch than the plan's release branch, or is closed without merging | Alert the lead, once. |
 
@@ -33,9 +33,10 @@ Every 10 seconds (`PMJ_WAKE_SECONDS`) the dispatcher looks after the sessions, t
 
 | When | What it does |
 |---|---|
+| A ticket's owner ends a turn | The dispatcher reads the board within a second or two, because the agent may have changed its ticket, for example to Done. If that read fails or comes too early, the next poll catches the change. |
 | An event or an agent message waits for an agent that isn't running | `launch.sh start <name>`, one start at a time and at most once every 2 minutes per agent. A failed start alerts the lead once. |
 | A ticket is Approved | It goes to a free developer slot whose session answers, or else to a stopped one, which is then started. A slot whose last start failed isn't used. |
-| A ticket is Done or Dropped: its developer | `ticket_closed`: it adds unfinished work with `add_backlog` (below) and keeps its context. Once that turn has ended, its bot sends the buttons `Clear context` and `Continue conversation` (D-181). With no session, or one without a turn since its last clear, it gets neither. |
+| A ticket is Done or Dropped: its developer | `ticket_closed`: it adds unfinished work with `add_backlog` (below) and keeps its context. A second or two after that turn has ended, its bot sends the buttons `Clear context` and `Continue conversation` (D-181); if Telegram refuses them, it tries again every 10 seconds. With no session, or one without a turn since its last clear, it gets neither. |
 | A ticket is Done or Dropped: each running agent the developer exchanged `message_agent` messages with while it held the ticket | `prepare_clear`: it adds unfinished work, then its context is cleared. Not for an agent that owns, or talked with the owner of, another ticket that is still running, or that has its own buttons open. |
 | An agent calls `clear_context` (its human sent `/clear` or pressed `Clear context`) | A clear. Once the session confirms it, the agent's bot tells the human `Context cleared.` and takes the buttons away; if it doesn't confirm, the bot says so. |
 | An agent calls `keep_context` (its human pressed `Continue conversation`) | The bot answers `Context kept.` and leaves only `Clear context`. The developer gets no ticket until its context is cleared or it was idle for 60 minutes. |
@@ -67,7 +68,7 @@ The buttons are a [reply keyboard](https://core.telegram.org/bots/api#replykeybo
 | `~/.config/pmj-agents/telegram-user-id` | the human's Telegram id. Without it, the dispatcher doesn't look at stopped agents' bots. |
 | `~/.local/state/pmj-agents/activity/<name>` | each session's last state, written by `../claude/hooks/activity.sh` |
 
-Environment overrides: `PMJ_REPO` (default `~/pmj/repo`), `PMJ_SLOTS_DIR`, `PMJ_AGENTS_DIR` (default `~/pmj/agents`), `PMJ_CONFIG_DIR`, `PMJ_EVENTS_SECRET_FILE`, `PMJ_STATE_DIR`, `PMJ_ROSTER`, `PMJ_POLL_SECONDS` (default 60, at least 30), `PMJ_LAUNCH` (default `../launch.sh`), `PMJ_WAKE_SECONDS` (default 10, at least 5), `PMJ_IDLE_STOP_MINUTES` (default 60; 0 never stops an agent), `PMJ_MANAGE_AGENTS` (default 1; 0 turns off starting, clearing and stopping, as before this change). `launch.sh` passes its own paths and tmux session name to the dispatcher.
+Environment overrides: `PMJ_REPO` (default `~/pmj/repo`), `PMJ_SLOTS_DIR`, `PMJ_AGENTS_DIR` (default `~/pmj/agents`), `PMJ_CONFIG_DIR`, `PMJ_EVENTS_SECRET_FILE`, `PMJ_STATE_DIR`, `PMJ_ROSTER`, `PMJ_POLL_SECONDS` (default 60, at least 30), `PMJ_LAUNCH` (default `../launch.sh`), `PMJ_WAKE_SECONDS` (default 10, at least 5; also how often it looks for merged PRs), `PMJ_IDLE_STOP_MINUTES` (default 60; 0 never stops an agent), `PMJ_MANAGE_AGENTS` (default 1; 0 turns off starting, clearing and stopping, as before this change). `launch.sh` passes its own paths and tmux session name to the dispatcher.
 
 Requirements:
 - The Notion integration needs read and update content, read and insert comments, and user information without email addresses (`../README.md`, "Notion").
@@ -97,5 +98,5 @@ It has no runtime dependencies. `launch.sh start` runs it in the tmux window `di
 
 ## Cost (ESTIMATE)
 
-$0 a month. It uses no Claude usage and runs on the PC that already runs the agents. API calls per minute: 1 Notion query (100 tickets a page) and 2 for Decisions (146 rows, 100 a page), plus one user lookup per new editor, cached, plus one page per `add_backlog` or `propose_decision` and one write per reverted decision; on GitHub, 1 call per assigned ticket plus 3 per open PR, so 8 with both slots on open PRs, which is 480 an hour, plus 1 an hour for a new App token. On Telegram, one `getUpdates` per stopped agent every 10 seconds: at most 10 × 6 = 60 a minute. The Bot API is free.
+$0 a month. It uses no Claude usage and runs on the PC that already runs the agents. API calls per minute: 1 Notion query (100 tickets a page) and 2 for Decisions (146 rows, 100 a page), plus 1 Notion query after each turn of a ticket's owner, one user lookup per new editor, cached, one page per `add_backlog` or `propose_decision` and one write per reverted decision; on GitHub, 1 call per assigned ticket plus 3 per open PR, and 6 more per open PR to look for a merge every 10 seconds, so 30 with all three slots on open PRs, which is 1,800 an hour, plus 1 an hour for a new App token. On Telegram, one `getUpdates` per stopped agent every 10 seconds: at most 10 × 6 = 60 a minute. The Bot API is free.
 Limits it stays under (FACT): Notion allows 180 requests a minute per connection on non-Business plans and about 3 queries a second ([request limits](https://developers.notion.com/reference/request-limits)); GitHub allows a GitHub App's installation at least 5,000 requests an hour ([rate limits](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api)).

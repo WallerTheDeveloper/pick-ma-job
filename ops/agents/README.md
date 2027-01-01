@@ -115,8 +115,8 @@ No secret is stored in the repo.
 
 | `permission_mode` | A step that no rule covers |
 |---|---|
-| `"auto"` (Amelia 1) | Claude Code's [auto mode](https://code.claude.com/docs/en/permission-modes) decides: its safety check runs the step or refuses it and tells the agent why. After 3 refusals in a row, or 20 in a session, it asks you instead. |
-| `"default"` (every other agent) | You are asked. |
+| `"auto"` (every agent) | Claude Code's [auto mode](https://code.claude.com/docs/en/permission-modes) decides: its safety check runs the step or refuses it and tells the agent why. After 3 refusals in a row, or 20 in a session, it asks you instead. |
+| `"default"` (an entry without `permission_mode`) | You are asked. |
 
 These rules hold in both modes:
 
@@ -129,7 +129,7 @@ These rules hold in both modes:
 
 - The hook can't read the ticket, so it asks about every package an agent adds, also one the ticket names. Installing what the project already declares, such as `npm ci` or `pip install -r requirements.txt`, doesn't ask.
 - Rules and the hook read a command as it is written, so a command in an unusual form can get past them. In auto mode, `autoMode` in `claude/agent-settings.json` tells the safety check about the same steps and bans. `cd ~/pmj/repo && claude --settings ~/.config/pmj-agents/run/<name>.settings.json auto-mode config` prints all rules the check gets.
-- To put an agent in auto mode, set `permission_mode = "auto"` in its `agents.toml` entry by PR, update to the latest `master` and restart the agent.
+- To take an agent out of auto mode, remove `permission_mode` from its `agents.toml` entry by PR, update to the latest `master` and restart the agent.
 
 The same settings deny every agent its file tools on `~/.config/pmj-agents/`, which holds the bot tokens and other secrets, even if you approve. Claude Code also applies that rule to file commands it recognizes in Bash, such as `cat` and `head`, but not to every way a shell can read a file, so don't approve a command that touches that folder.
 
@@ -174,7 +174,7 @@ Agents with `github = true` in `agents.toml` (Sofia and the Amelias) follow `.cl
 - **Pre-push hook.** `launch.sh setup` sets `core.hooksPath` of `~/pmj/repo` to `hooks/`, so every agent worktree runs `hooks/pre-push`. It refuses a push unless the current branch is `agent/pmj-<n>-<slug>` or `agent/plan-<slug>` and the push goes to that same branch without deleting or rewriting it. On GitHub, the ruleset "master push protection" refuses every push to `master`, `release/*` and `versions/*` except the human's (D-182).
 - **Slots.** Each workflow agent also gets `~/pmj/slots/<name>` as a working directory (`--add-dir`), where the dispatcher puts its ticket worktrees.
 - **Sofia's plan branch** stays checked out across restarts while it exists on GitHub. Delete it on GitHub after its PR is merged, and her next start returns her worktree to `master`.
-- **Dispatcher.** `dispatcher/` polls Notion and GitHub every 60 seconds, starts Approved tickets on a free Amelia once their dependencies are Done and their Touches are free, and sends the other ticket events. It reverts Approved, Changes Requested and Not Approved After PR when anyone but the human sets them. See `dispatcher/README.md`.
+- **Dispatcher.** `dispatcher/` polls Notion and GitHub every 60 seconds, and sooner after a merge or a turn of a ticket's owner, starts Approved tickets on a free Amelia once their dependencies are Done and their Touches are free, and sends the other ticket events. It reverts Approved, Changes Requested and Not Approved After PR when anyone but the human sets them. See `dispatcher/README.md`.
 
 ## Node.js and the web/ checks
 

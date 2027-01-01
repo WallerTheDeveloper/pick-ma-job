@@ -41,6 +41,10 @@ class World {
   comments: { page: string; text: string }[] = []
   statusWrites: { page: string; status: string }[] = []
   pulls = new Map<string, PullRequest>()
+  /** GitHub calls, in order. */
+  githubCalls: string[] = []
+  githubDown = false
+  boardReads = 0
   feedback = new Map<number, Feedback[]>()
   worktrees = new Map<string, string>() // path -> branch
   dirty = new Set<string>()
@@ -151,6 +155,7 @@ class World {
       humanGithubLogins: [],
       notion: {
         tickets: async (): Promise<TicketPage[]> => {
+          this.boardReads++
           if (this.notionDown) throw new Error('Notion is down')
           return [...this.pages.values()].map((p) => ({ ticket: { ...p.ticket }, lastEditedBy: p.editor }))
         },
@@ -184,8 +189,15 @@ class World {
       },
       github: {
         login: () => 'pmj-agents[bot]',
-        pullForBranch: async (branch) => this.pulls.get(branch) ?? null,
-        feedback: async (pr) => this.feedback.get(pr) ?? [],
+        pullForBranch: async (branch) => {
+          this.githubCalls.push(`pull ${branch}`)
+          if (this.githubDown) throw new Error('GitHub is down')
+          return this.pulls.get(branch) ?? null
+        },
+        feedback: async (pr) => {
+          this.githubCalls.push(`feedback ${pr}`)
+          return this.feedback.get(pr) ?? []
+        },
       },
       git: {
         prepareWorktree: async (branch, _base, path) => {
@@ -726,6 +738,105 @@ describe('sessions', () => {
     expect(world.control).toEqual([])
   })
 
+  test('after a merge, only the turns take time: no step waits for the next poll', async () => {
+    const branch = 'agent/pmj-1-ticket-1'
+    const pull = { number: 12, state: 'open', merged: false, url: 'u', base: 'release/v2.0.0' }
+    managed(['lead', 'amelia-1'])
+    await seeded(ticket('p1', 1))
+    world.status('p1', 'Approved')
+    await dispatcher.tick()
+    // Without a PR there is nothing to look for.
+    world.githubCalls = []
+    await dispatcher.maintain()
+    expect(world.githubCalls).toEqual([])
+    world.pulls.set(branch, pull)
+    world.status('p1', 'In Review (PR)', 'bot')
+    await dispatcher.tick()
+
+    world.githubCalls = []
+    world.later(10_000)
+    await dispatcher.maintain()
+    expect(world.githubCalls).toEqual([`pull ${branch}`])
+    expect(types('amelia-1')).toEqual(['ticket_approved PMJ-1'])
+
+    world.pulls.set(branch, { ...pull, state: 'closed', merged: true })
+    world.later(10_000)
+    await dispatcher.maintain()
+    await dispatcher.maintain()
+    expect(world.githubCalls).toEqual([`pull ${branch}`, `pull ${branch}`])
+    expect(types('amelia-1')).toEqual(['ticket_approved PMJ-1', 'pr_merged PMJ-1'])
+
+    // The board is read once per turn, right after it.
+    world.activity.set('amelia-1', { state: 'busy', at: world.time })
+    world.status('p1', 'Done', 'bot')
+    world.boardReads = 0
+    world.later(20_000)
+    expect(dispatcher.hasTurnWork()).toBe(false)
+    world.turn('amelia-1')
+    expect(dispatcher.hasTurnWork()).toBe(true)
+    world.later(1_000)
+    await dispatcher.turnTick()
+    expect(world.boardReads).toBe(1)
+    expect(types('amelia-1').at(-1)).toBe('ticket_closed PMJ-1')
+    expect(dispatcher.hasTurnWork()).toBe(false)
+
+    world.later(20_000)
+    world.turn('amelia-1')
+    world.later(1_000)
+    expect(dispatcher.hasTurnWork()).toBe(true)
+    await dispatcher.turnTick()
+    expect(world.told).toEqual([{ agent: 'amelia-1', text: ASK }])
+    expect(dispatcher.hasTurnWork()).toBe(false)
+    expect(world.boardReads).toBe(1)
+  })
+
+  test('a turn of an owner that changed nothing costs one read of the board, also while Notion is down', async () => {
+    managed(['lead', 'mary', 'amelia-1'])
+    await seeded(ticket('p1', 1))
+    world.status('p1', 'Approved')
+    await dispatcher.tick()
+    world.later(1_000)
+    world.turn('mary') // owns no ticket
+    expect(dispatcher.hasTurnWork()).toBe(false)
+    world.turn('amelia-1')
+    world.later(1_000)
+    world.boardReads = 0
+    world.notionDown = true
+    await dispatcher.turnTick()
+    await dispatcher.turnTick()
+    expect(world.boardReads).toBe(1)
+    expect(dispatcher.hasTurnWork()).toBe(false)
+    expect(types('amelia-1')).toEqual(['ticket_approved PMJ-1'])
+  })
+
+  test('buttons that Telegram refused are not tried again every second', async () => {
+    managed(['lead', 'amelia-1'])
+    await seeded(ticket('p1', 1))
+    await finished()
+    world.tellFails = true
+    expect(dispatcher.hasTurnWork()).toBe(true)
+    await dispatcher.turnTick()
+    expect(dispatcher.hasTurnWork()).toBe(false)
+    world.tellFails = false
+    await dispatcher.maintain()
+    expect(world.told).toEqual([{ agent: 'amelia-1', text: ASK }])
+  })
+
+  test('a GitHub outage between polls holds up neither events nor buttons', async () => {
+    managed(['lead', 'amelia-1', 'amelia-2'])
+    await seeded(ticket('p1', 1), ticket('p2', 2))
+    await finished()
+    world.status('p2', 'Approved')
+    world.pulls.set('agent/pmj-2-ticket-2', { number: 13, state: 'open', merged: false, url: 'u', base: 'release/v2.0.0' })
+    await dispatcher.tick()
+    await dispatcher.tick()
+    world.githubDown = true
+    await dispatcher.maintain()
+    await dispatcher.maintain()
+    expect(world.told).toEqual([{ agent: 'amelia-1', text: ASK }])
+    expect(world.logs.filter((line) => line.includes('looking for merged PRs failed'))).toHaveLength(1)
+  })
+
   test('"Clear context" clears, takes the buttons away and deletes _bmad-output', async () => {
     managed(['lead', 'amelia-1'])
     await seeded(ticket('p1', 1))
@@ -737,8 +848,8 @@ describe('sessions', () => {
     world.later(1_000)
     world.turn('amelia-1')
     world.later(1_500)
-    await dispatcher.clearTick()
-    await dispatcher.clearTick()
+    await dispatcher.turnTick()
+    await dispatcher.turnTick()
     expect(world.control).toEqual(['clear amelia-1'])
     expect(world.outputs.size).toBe(0)
     expect(world.told.at(-1)).toEqual({ agent: 'amelia-1', text: 'Context cleared. Amelia starts fresh from your next message.' })
@@ -761,9 +872,9 @@ describe('sessions', () => {
     expect(world.state.assignments.p3!.agent).toBe('amelia-1')
     // Nothing was said since the save, so there is no prepare_clear turn to wait for.
     expect(types('amelia-1').at(-1)).toBe('ticket_closed PMJ-1')
-    await dispatcher.clearTick()
+    await dispatcher.turnTick()
     expect(world.control).toContain('clear amelia-1')
-    await dispatcher.clearTick()
+    await dispatcher.turnTick()
     expect(world.trail.slice(-2)).toEqual(['clean /agents/amelia-1', 'amelia-1 ticket_approved PMJ-3'])
     expect(world.told.at(-1)).toEqual({ agent: 'amelia-1', text: 'Context cleared: PMJ-3 starts now.' })
     expect(world.toldWith.at(-1)).toEqual({ buttons: [], silent: true })
@@ -782,13 +893,13 @@ describe('sessions', () => {
     await dispatcher.tick()
     expect(types('amelia-1').at(-1)).toBe('prepare_clear PMJ-1')
     expect(world.events('amelia-1').at(-1)!.text).toStartWith('PMJ-2 is next, so your context is cleared. Before that, add')
-    await dispatcher.clearTick()
+    await dispatcher.turnTick()
     expect(world.control).not.toContain('clear amelia-1')
     world.later(MINUTE)
     world.turn('amelia-1')
     world.later(1_500)
-    await dispatcher.clearTick()
-    await dispatcher.clearTick()
+    await dispatcher.turnTick()
+    await dispatcher.turnTick()
     expect(world.control).toContain('clear amelia-1')
     expect(types('amelia-1').at(-1)).toBe('ticket_approved PMJ-2')
   })
@@ -842,8 +953,8 @@ describe('sessions', () => {
     world.later(1_000)
     world.turn('amelia-1')
     world.later(1_500)
-    await dispatcher.clearTick()
-    await dispatcher.clearTick()
+    await dispatcher.turnTick()
+    await dispatcher.turnTick()
     await dispatcher.tick()
     expect(world.state.assignments.p2!.agent).toBe('amelia-1')
     expect(types('amelia-1').at(-1)).toBe('ticket_approved PMJ-2')
@@ -870,7 +981,7 @@ describe('sessions', () => {
     world.later(MINUTE)
     world.turn('amelia-1')
     world.later(1_500)
-    await dispatcher.clearTick()
+    await dispatcher.turnTick()
     expect(world.control).toEqual(['stop amelia-1'])
     expect(world.outputs.size).toBe(0)
     expect(world.told.at(-1)!.text).toBe('Amelia was idle for 60 minutes and stopped. Its next conversation starts with a fresh context.')
@@ -887,7 +998,7 @@ describe('sessions', () => {
     world.later(60 * MINUTE)
     world.activity.set('lead', { state: 'busy', at: world.time })
     await dispatcher.maintain()
-    await dispatcher.clearTick()
+    await dispatcher.turnTick()
     expect(types('amelia-1')).toEqual(['ticket_approved PMJ-1', 'ticket_closed PMJ-1'])
     expect(world.control).toEqual(['stop amelia-1'])
   })
@@ -988,25 +1099,25 @@ describe('sessions', () => {
   test('/clear from Telegram lands a second after the turn ends, and the human hears when it is done', async () => {
     managed(['lead', 'mary'])
     await seeded()
-    expect(dispatcher.hasPendingClears()).toBe(false)
+    expect(dispatcher.hasTurnWork()).toBe(false)
     world.activity.set('mary', { state: 'busy', at: world.time })
     await dispatcher.clearRequest('mary')
-    expect(dispatcher.hasPendingClears()).toBe(true)
+    expect(dispatcher.hasTurnWork()).toBe(true)
     world.later(1_000)
-    await dispatcher.clearTick()
+    await dispatcher.turnTick()
     expect(world.control).toEqual([])
     world.turn('mary')
     world.later(500)
-    await dispatcher.clearTick()
+    await dispatcher.turnTick()
     expect(world.control).toEqual([])
     world.later(600)
-    await dispatcher.clearTick()
+    await dispatcher.turnTick()
     expect(world.control).toEqual(['clear mary'])
     expect(world.told).toEqual([])
     world.later(1_000)
-    await dispatcher.clearTick()
+    await dispatcher.turnTick()
     expect(world.state.clears).toEqual({})
-    expect(dispatcher.hasPendingClears()).toBe(false)
+    expect(dispatcher.hasTurnWork()).toBe(false)
     expect(world.told).toEqual([{ agent: 'mary', text: 'Context cleared. Mary starts fresh from your next message.' }])
     // The clear doesn't wait for maintain(), which doesn't run in this test.
     expect(world.polled).toEqual([])
@@ -1016,7 +1127,7 @@ describe('sessions', () => {
     managed(['lead', 'mary'])
     await seeded()
     await dispatcher.clearRequest('john')
-    await dispatcher.clearTick()
+    await dispatcher.turnTick()
     expect(world.state.clears.john).toBeUndefined()
     expect(world.told).toEqual([{ agent: 'john', text: 'Context cleared. John starts fresh from your next message.' }])
 
@@ -1025,9 +1136,9 @@ describe('sessions', () => {
     world.later(1_000)
     world.turn('mary')
     world.later(1_500)
-    await dispatcher.clearTick()
+    await dispatcher.turnTick()
     world.later(61_000)
-    await dispatcher.clearTick()
+    await dispatcher.turnTick()
     expect(world.told.at(-1)).toEqual({
       agent: 'mary',
       text: "The clear didn't take effect. Check Mary's window on the PC: launch.sh attach.",

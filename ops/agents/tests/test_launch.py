@@ -239,7 +239,8 @@ def test_setup_token_start_status_stop(world: dict[str, object]) -> None:
     assert wait_for(lambda: (state / "args-lead").exists())
     args = (state / "args-lead").read_text().splitlines()
     assert args[:2] == ["--name", "pmj-lead"]
-    assert args[args.index("--permission-mode") + 1] == "default"
+    # The roster's permission mode reaches the session (D-178).
+    assert args[args.index("--permission-mode") + 1] == "auto"
     assert "--channels" in args and "plugin:telegram@claude-plugins-official" in args
     settings = json.loads(Path(args[args.index("--settings") + 1]).read_text())
     assert settings["enabledPlugins"] == {"telegram@claude-plugins-official": True}
@@ -473,7 +474,6 @@ def test_workflow_agents_get_their_role_settings_slot_and_hook(world: dict[str, 
     launch(world, "start", "sofia", "mary", "amelia-1")
     assert wait_for(lambda: all((state / f"args-{name}").exists() for name in ("sofia", "mary", "amelia-1")))
 
-    # The roster's permission mode reaches the session (D-178).
     amelia = (state / "args-amelia-1").read_text().splitlines()
     assert amelia[amelia.index("--permission-mode") + 1] == "auto"
     assert json.loads(Path(amelia[amelia.index("--settings") + 1]).read_text())["permissions"]["defaultMode"] == "auto"
@@ -481,7 +481,7 @@ def test_workflow_agents_get_their_role_settings_slot_and_hook(world: dict[str, 
     sofia = (state / "args-sofia").read_text().splitlines()
     slot = home / "pmj" / "slots" / "sofia"
     assert sofia[sofia.index("--add-dir") + 1] == str(slot)
-    assert sofia[sofia.index("--permission-mode") + 1] == "default"
+    assert sofia[sofia.index("--permission-mode") + 1] == "auto"
     assert slot.is_dir() and oct(slot.stat().st_mode & 0o777) == "0o700"
     settings_file = Path(sofia[sofia.index("--settings") + 1])
     assert oct(settings_file.stat().st_mode & 0o777) == "0o600"
