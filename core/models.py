@@ -9,6 +9,14 @@ WorkMode = Literal["onsite", "hybrid", "remote"]
 EmploymentType = Literal["full_time", "part_time", "intern", "contract", "temporary", "unknown"]
 
 
+@dataclass(frozen=True, slots=True)
+class Place:
+    """One of a job's places, with the country its source gives for it."""
+
+    text: str
+    country: str | None
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class RawJob:
     """A job as its source writes it; nothing is mapped to the stored enums."""
@@ -19,7 +27,7 @@ class RawJob:
     title: str
     location_text: str
     work_mode: str | None
-    countries: tuple[str, ...]
+    countries: tuple[Place, ...]  # every place of the job; empty if none has a country
     employment_type: str | None
     source_posted_at: datetime | None
     description: str | None  # None = not fetched (light mode)

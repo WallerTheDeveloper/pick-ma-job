@@ -20,7 +20,7 @@ from core.checks import (
     source_date,
 )
 from core.location import LocationParser
-from core.models import RawJob
+from core.models import Place, RawJob
 from repositories.jobs import NewJob
 from repositories.rejections import Rejection
 
@@ -461,7 +461,7 @@ def test_content_hash_ignores_only_the_dates() -> None:
         "title": "Engineer",
         "location_text": "Munich",
         "work_mode": "Remote",
-        "countries": ("DE",),
+        "countries": (Place("Berlin", "DE"),),
         "employment_type": "Intern",
         "description": ENGLISH + " " * 5000 + "More.",
         "is_listed": False,

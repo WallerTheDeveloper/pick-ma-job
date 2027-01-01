@@ -6,7 +6,7 @@ from typing import Any
 import pytest
 import respx
 
-from core.models import RawJob
+from core.models import Place, RawJob
 from sources import ashby
 from sources.robots import RobotsClient
 
@@ -52,7 +52,12 @@ async def test_every_field_is_mapped(client: RobotsClient, api: respx.MockRouter
         title="Product Designer",
         location_text="Berlin; Paris; Vienna; Remote",
         work_mode="OnSite",
-        countries=("Germany", "France", "Austria"),
+        countries=(
+            Place("Berlin", "Germany"),
+            Place("Paris", "France"),
+            Place("Vienna", "Austria"),
+            Place("Remote", None),
+        ),
         employment_type="FullTime",
         source_posted_at=datetime(2026, 10, 1, 8, tzinfo=UTC),
         description="Design things.\n\nWell.",
@@ -90,3 +95,13 @@ async def test_an_incomplete_address_has_no_country(
 ) -> None:
     changes = {"address": address, "secondaryLocations": None}
     assert (await fetch_one(client, api, JOB | changes)).countries == ()
+
+
+async def test_a_place_without_a_country_is_kept(
+    client: RobotsClient, api: respx.MockRouter
+) -> None:
+    finland = {"location": "Finland", "address": {"postalAddress": {"addressCountry": "Finland"}}}
+    changes = {"location": "Denmark", "address": None, "secondaryLocations": [finland]}
+    raw = await fetch_one(client, api, JOB | changes)
+    assert raw.countries == (Place("Denmark", None), Place("Finland", "Finland"))
+    assert raw.location_text == "Denmark; Finland"

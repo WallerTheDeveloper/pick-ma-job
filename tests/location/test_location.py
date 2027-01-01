@@ -8,7 +8,7 @@ from typing import Any, NoReturn
 import pytest
 
 from core.location import LocationParser, ParsedLocation
-from core.models import RawJob
+from core.models import Place, RawJob
 from tests.location.cases import EU, MATRIX, REAL, RULES, Case
 
 SUBSET = Path(__file__).parent / "geonames"
@@ -93,8 +93,52 @@ def test_ashby_fields_come_first(
     mode: str,
     result: str,
 ) -> None:
-    parsed = parser.parse(job(text, work_mode=work_mode, countries=countries))
+    places = tuple(Place("", country) for country in countries)
+    parsed = parser.parse(job(text, work_mode=work_mode, countries=places))
     assert parsed == expected(mode, result)
+
+
+@pytest.mark.parametrize("work_mode", ["OnSite", "Hybrid", "Remote"])
+@pytest.mark.parametrize(
+    ("places", "result"),
+    [
+        ((("Denmark", None), ("Finland", "Finland")), "DK FI"),
+        ((("Finland", "Finland"), ("Denmark", None)), "DK FI"),
+        # The field wins over the text of its own place
+        ((("Denmark", "Sweden"), ("Finland", None)), "FI SE"),
+        # A field that can't be read counts as missing
+        ((("Denmark", "Atlantis"), ("Finland", "Finland")), "DK FI"),
+        ((("Denmark", "Atlantis"), ("Finland", None)), "DK FI"),
+        # A place that can't be read changes nothing
+        ((("Headquarters", None), ("Finland", "Finland")), "FI"),
+        ((("Barcelona", None), ("Finland", "Finland")), "FI"),
+        ((("Europe", None), ("Finland", "Finland")), "FI"),
+        ((("Remote", None), ("Finland", "Finland")), "FI"),
+        ((("", None), ("Finland", "Finland")), "FI"),
+        ((("Anywhere except Denmark", None), ("Finland", "Finland")), "FI"),
+    ],
+)
+def test_each_place_has_its_own_country(
+    parser: LocationParser,
+    places: tuple[tuple[str, str | None], ...],
+    result: str,
+    work_mode: str,
+) -> None:
+    text = "; ".join(text for text, _ in places if text)
+    raw = job(text, work_mode=work_mode, countries=tuple(Place(*place) for place in places))
+    assert parser.parse(raw) == expected(work_mode.lower(), result)
+
+
+@pytest.mark.parametrize(
+    ("other", "result"),
+    [("Worldwide", "*"), ("EU", EU), ("Remote - Denmark", "DK FI")],
+)
+def test_a_remote_place_without_a_country(
+    parser: LocationParser, other: str, result: str
+) -> None:
+    places = (Place("Finland", "Finland"), Place(other, None))
+    raw = job(f"Finland; {other}", work_mode="Remote", countries=places)
+    assert parser.parse(raw) == expected("remote", result)
 
 
 @pytest.mark.parametrize(
