@@ -59,7 +59,7 @@ class World {
   notionDown = false
   state: State = emptyState()
   saves = 0
-  drafts: { title: string; body: string }[] = []
+  drafts: { title: string; body: string; estimatedMinutes: number | null }[] = []
   decisionRows = new Map<string, DecisionPage>()
   decisionWrites: { page: string; status: string }[] = []
   proposed: { title: string; status: string; source: string; body: string }[] = []
@@ -170,8 +170,8 @@ class World {
         comment: async (page, text) => {
           this.comments.push({ page, text })
         },
-        createDraft: async (_dataSource, title, body) => {
-          this.drafts.push({ title, body })
+        createDraft: async (_dataSource, title, body, estimatedMinutes) => {
+          this.drafts.push({ title, body, estimatedMinutes })
           return `https://www.notion.so/draft-${this.drafts.length}`
         },
         decisions: async (source) => {
@@ -705,8 +705,10 @@ describe('sessions', () => {
     world.turn('amelia-1')
     world.turn('winston')
     world.activity.set('sofia', { state: 'busy', at: world.time })
-    await dispatcher.addBacklog('winston', 'Compare cache stores', 'Redis or SQLite: undecided.')
-    expect(world.drafts).toEqual([{ title: 'Compare cache stores', body: 'Redis or SQLite: undecided.\n\nAdded as backlog by Winston (winston).' }])
+    await dispatcher.addBacklog('winston', 'Compare cache stores', 'Redis or SQLite: undecided.', 10)
+    expect(world.drafts).toEqual([
+      { title: 'Compare cache stores', body: 'Redis or SQLite: undecided.\n\nAdded as backlog by Winston (winston).', estimatedMinutes: 10 },
+    ])
     await dispatcher.maintain()
     expect(world.control).toEqual([]) // idle for less than a second
     world.later(1_500)

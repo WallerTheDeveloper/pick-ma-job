@@ -3,7 +3,7 @@
 // after a ticket (/keep-request), unfinished work to keep as a Draft ticket (/backlog) and a
 // decision or open question for Decisions (/decision).
 
-import { AGENT_NAME, checkRequest, MAX_BODY_BYTES, MAX_TEXT_CHARS } from '../../channel/src/core.ts'
+import { AGENT_NAME, checkRequest, isMinutes, MAX_BODY_BYTES, MAX_TEXT_CHARS } from '../../channel/src/core.ts'
 
 export const MAX_TITLE_CHARS = 200
 /** A decision is one line in the Decisions database's title. */
@@ -17,7 +17,7 @@ export type HandlerOptions = {
   agentMessage: (from: string, to: string, text: string) => Promise<'delivered' | 'queued'>
   clearRequest: (agent: string) => Promise<'accepted' | 'unavailable'>
   keepRequest: (agent: string) => Promise<'kept' | 'clearing' | 'unavailable'>
-  addBacklog: (from: string, title: string, text: string) => Promise<string>
+  addBacklog: (from: string, title: string, text: string, estimatedMinutes: number | null) => Promise<string>
   proposeDecision: (from: string, kind: DecisionKind, title: string, text: string) => Promise<string>
 }
 
@@ -44,7 +44,11 @@ export function parseContextRequest(raw: unknown, agents: Set<string>): { from: 
   return { from: rosterAgent(objectBody(raw), 'from', agents) }
 }
 
-export function parseBacklog(raw: unknown, agents: Set<string>): { from: string; title: string; text: string } {
+/** estimatedMinutes is null when it is missing: a session started before the field existed sends none. */
+export function parseBacklog(
+  raw: unknown,
+  agents: Set<string>,
+): { from: string; title: string; text: string; estimatedMinutes: number | null } {
   const body = objectBody(raw)
   const from = rosterAgent(body, 'from', agents)
   const title = typeof body.title === 'string' ? body.title.trim() : ''
@@ -54,7 +58,11 @@ export function parseBacklog(raw: unknown, agents: Set<string>): { from: string;
   }
   if (typeof body.text !== 'string' || body.text.trim() === '') throw new MessageError('text is required')
   if (body.text.length > MAX_TEXT_CHARS) throw new MessageError('text is too long')
-  return { from, title, text: body.text.trim() }
+  const estimatedMinutes = body.estimatedMinutes ?? null
+  if (estimatedMinutes !== null && !isMinutes(estimatedMinutes)) {
+    throw new MessageError('estimatedMinutes must be a whole number of at least 1')
+  }
+  return { from, title, text: body.text.trim(), estimatedMinutes }
 }
 
 export function parseDecision(
@@ -124,9 +132,9 @@ export function makeHandler(options: HandlerOptions): (req: Request) => Promise<
           : new Response('your context is already being cleared, once this turn ends', { status: 409 })
       }
       if (url.pathname === '/backlog') {
-        const { from, title, text } = parseBacklog(raw, options.agents)
+        const { from, title, text, estimatedMinutes } = parseBacklog(raw, options.agents)
         try {
-          return new Response(await options.addBacklog(from, title, text), { status: 201 })
+          return new Response(await options.addBacklog(from, title, text, estimatedMinutes), { status: 201 })
         } catch (err) {
           return new Response(`Notion refused the page: ${err instanceof Error ? err.message : String(err)}`, { status: 502 })
         }

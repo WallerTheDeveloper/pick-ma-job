@@ -69,8 +69,15 @@ export const TOOLS = [
           type: 'string',
           description: 'What is left to do, why, and what you already know or decided. Blank lines separate paragraphs.',
         },
+        estimated_minutes: {
+          type: 'integer',
+          minimum: 1,
+          description:
+            'Estimated time: the minutes an agent of this team needs from starting the work until its PR is open, not the time of a human developer. ' +
+            'Finished tickets took 1 to 6 minutes (small), 3 to 19 (medium) and 34 to 43 (large). Add the length of any long run the work needs.',
+        },
       },
-      required: ['title', 'text'],
+      required: ['title', 'text', 'estimated_minutes'],
     },
   },
   {

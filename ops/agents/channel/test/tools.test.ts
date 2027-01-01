@@ -109,18 +109,33 @@ describe('keep_context', () => {
 })
 
 describe('add_backlog', () => {
-  test('sends the title and text with the session agent as sender and returns the page URL', async () => {
+  test('sends the title, text and estimate with the session agent as sender and returns the page URL', async () => {
     const { calls, impl } = fakeFetch(201, 'https://www.notion.so/abc')
-    const result = await callTool('add_backlog', { title: ' Cache the job feed ', text: 'Left: tests.', from: 'mallory' }, ctx(impl))
+    const result = await callTool('add_backlog', { title: ' Cache the job feed ', text: 'Left: tests.', estimated_minutes: 5, from: 'mallory' }, ctx(impl))
     expect(result).toEqual({ content: [{ type: 'text', text: 'added as a Draft ticket: https://www.notion.so/abc' }] })
     expect(calls[0].url).toBe('http://127.0.0.1:8790/backlog')
-    expect(JSON.parse(calls[0].init.body as string)).toEqual({ from: 'john', title: 'Cache the job feed', text: 'Left: tests.' })
+    expect(JSON.parse(calls[0].init.body as string)).toEqual({
+      from: 'john',
+      title: 'Cache the job feed',
+      text: 'Left: tests.',
+      estimatedMinutes: 5,
+    })
   })
 
   test('refuses a missing or multi-line title and a missing text without calling the dispatcher', async () => {
     const { calls, impl } = fakeFetch()
     for (const args of [{ text: 'x' }, { title: 'a\nb', text: 'x' }, { title: 'x'.repeat(201), text: 'x' }, { title: 'x', text: ' ' }]) {
-      expect((await callTool('add_backlog', args, ctx(impl))).isError).toBe(true)
+      expect((await callTool('add_backlog', { estimated_minutes: 5, ...args }, ctx(impl))).isError).toBe(true)
+    }
+    expect(calls).toHaveLength(0)
+  })
+
+  test('refuses a missing estimate and one that is not whole minutes, and says what it needs', async () => {
+    const { calls, impl } = fakeFetch()
+    for (const estimated_minutes of [undefined, 0, -5, 2.5, '5', null]) {
+      const result = await callTool('add_backlog', { title: 'x', text: 'x', estimated_minutes }, ctx(impl))
+      expect(result.isError).toBe(true)
+      expect(result.content[0]!.text).toContain('estimated_minutes must be a whole number of at least 1')
     }
     expect(calls).toHaveLength(0)
   })

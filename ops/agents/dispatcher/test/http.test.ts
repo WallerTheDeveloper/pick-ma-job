@@ -11,7 +11,7 @@ function setup(
   const messages: { from: string; to: string; text: string }[] = []
   const clears: string[] = []
   const keeps: string[] = []
-  const backlog: { from: string; title: string; text: string }[] = []
+  const backlog: { from: string; title: string; text: string; estimatedMinutes: number | null }[] = []
   const decisions: { from: string; kind: string; title: string; text: string }[] = []
   const handler = makeHandler({
     secret: SECRET,
@@ -28,9 +28,9 @@ function setup(
       keeps.push(agent)
       return keep
     },
-    addBacklog: async (from, title, text) => {
+    addBacklog: async (from, title, text, estimatedMinutes) => {
       if (title === 'fail') throw new Error('Notion POST /v1/pages failed (400): bad')
-      backlog.push({ from, title, text })
+      backlog.push({ from, title, text, estimatedMinutes })
       return 'https://www.notion.so/page'
     },
     proposeDecision: async (from, kind, title, text) => {
@@ -114,24 +114,32 @@ describe('dispatcher HTTP', () => {
     expect((await setup('delivered', 'accepted', 'unavailable').request('/keep-request', { body: body({ from: 'amelia-1' }) })).status).toBe(503)
   })
 
-  test('POST /backlog creates a Draft and answers its URL; refuses bad titles and texts', async () => {
+  test('POST /backlog creates a Draft and answers its URL; refuses bad titles, texts and estimates', async () => {
     const { request, backlog } = setup()
-    const response = await request('/backlog', { body: body({ from: 'amelia-1', title: ' Add retries ', text: ' Left: tests. ' }) })
+    const response = await request('/backlog', { body: body({ from: 'amelia-1', title: ' Add retries ', text: ' Left: tests. ', estimatedMinutes: 5 }) })
     expect(response.status).toBe(201)
     expect(await response.text()).toBe('https://www.notion.so/page')
-    expect(backlog).toEqual([{ from: 'amelia-1', title: 'Add retries', text: 'Left: tests.' }])
+    expect(backlog).toEqual([{ from: 'amelia-1', title: 'Add retries', text: 'Left: tests.', estimatedMinutes: 5 }])
     for (const bad of [
       { from: 'ghost', title: 't', text: 'x' },
       { from: 'sofia', title: '', text: 'x' },
       { from: 'sofia', title: 'a\nb', text: 'x' },
       { from: 'sofia', title: 't'.repeat(201), text: 'x' },
       { from: 'sofia', title: 't', text: '' },
+      { from: 'sofia', title: 't', text: 'x', estimatedMinutes: 0 },
+      { from: 'sofia', title: 't', text: 'x', estimatedMinutes: '5' },
     ]) {
       expect((await request('/backlog', { body: body(bad) })).status).toBe(400)
     }
     const failed = await request('/backlog', { body: body({ from: 'sofia', title: 'fail', text: 'x' }) })
     expect(failed.status).toBe(502)
     expect(await failed.text()).toContain('Notion refused the page')
+  })
+
+  test('POST /backlog without an estimate, from a session started before the field existed, still creates the Draft', async () => {
+    const { request, backlog } = setup()
+    expect((await request('/backlog', { body: body({ from: 'sofia', title: 't', text: 'x' }) })).status).toBe(201)
+    expect(backlog).toEqual([{ from: 'sofia', title: 't', text: 'x', estimatedMinutes: null }])
   })
 })
 
