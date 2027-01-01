@@ -97,7 +97,7 @@ class CommonCrawlIndex:
 
     async def read_page(self, crawl: Crawl, host: str, page: int) -> list[str]:
         """Return the URLs on one index page, counted from 0."""
-        body = await self._query(crawl, host, {"fields": "url", "page": str(page)})
+        body = await self._query(crawl, host, {"fields": "url", "page": str(page)}, lines=True)
         if body is None:
             return []
         try:
@@ -105,27 +105,34 @@ class CommonCrawlIndex:
         except (ValueError, KeyError, TypeError) as error:
             raise _unexpected_body(crawl, host, error) from error
 
-    async def _query(self, crawl: Crawl, host: str, params: dict[str, str]) -> bytes | None:
+    async def _query(
+        self, crawl: Crawl, host: str, params: dict[str, str], *, lines: bool = False
+    ) -> bytes | None:
         """Return the body of an index answer, or None if the crawl has no such URLs."""
         base = {"url": f"{host}/", "matchType": "prefix", "output": "json"}
-        response = await self._get(crawl.endpoint, base | params)
+        response = await self._get(crawl.endpoint, base | params, lines=lines)
         if response.status_code == 404 and b"no captures" in response.content.lower():
             return None
         if response.status_code != 200:
             raise CommonCrawlError(f"HTTP {response.status_code} for {host} in {crawl.id}")
         return response.content
 
-    async def _get(self, url: str, params: dict[str, str]) -> httpx.Response:
-        """GET `url`, retrying transport errors, 429 and 5xx."""
+    async def _get(
+        self, url: str, params: dict[str, str], *, lines: bool = False
+    ) -> httpx.Response:
+        """GET `url`, retrying transport errors, temporary statuses and cut-off `lines` bodies."""
         for wait in (*RETRY_WAIT_SECONDS, None):
             try:
                 response = await self._get_once(url, params)
             except httpx.HTTPError as error:
                 problem = f"{type(error).__name__}: {error}"
             else:
-                if response.status_code != 429 and not response.is_server_error:
+                if _is_temporary(response):
+                    problem = f"HTTP {response.status_code}"
+                elif lines and _is_cut_off(response):
+                    problem = f"a body cut off after {len(response.content)} bytes"
+                else:
                     return response
-                problem = f"HTTP {response.status_code}"
             if wait is not None:
                 logger.info("%s from %s, retrying in %.0f s", problem, url, wait)
                 await self._sleep(wait)
@@ -151,6 +158,17 @@ def board_slug(url: str) -> str | None:
     if slug.strip() in NON_BOARD_SEGMENTS or not slug.isprintable():
         return None
     return slug
+
+
+def _is_temporary(response: httpx.Response) -> bool:
+    # The index at times answers 400 to a valid query, and 200 to the same one later.
+    return response.status_code in (400, 429) or response.is_server_error
+
+
+def _is_cut_off(response: httpx.Response) -> bool:
+    """Tell if an answer made of lines stops inside one, which the index sends as a normal 200."""
+    body = response.content
+    return response.status_code == 200 and body != b"" and not body.endswith(b"\n")
 
 
 def _parse_crawl(item: dict[str, Any]) -> Crawl:

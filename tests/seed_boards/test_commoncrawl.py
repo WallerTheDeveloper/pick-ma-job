@@ -20,6 +20,7 @@ from tests.sources.conftest import USER_AGENT
 HOST = "boards.greenhouse.io"
 CRAWL = Crawl(CRAWL_IDS[0], index_url(CRAWL_IDS[0]))
 PAGE = ["https://boards.greenhouse.io/acme"]
+CUT_OFF_PAGE = '{"url": "https://boards.greenhouse.io/acme"}\n{"url": "https://boards.gree'
 
 
 def test_slugs_of_every_host() -> None:
@@ -98,7 +99,15 @@ async def test_requests_are_2_seconds_apart(index: CommonCrawlIndex, fake_index:
     assert fake_index.spans == [(100, 105), (107, 112), (114, 119), (121, 126)]
 
 
-@pytest.mark.parametrize("fault", [httpx.Response(504), httpx.ReadTimeout("slow")])
+@pytest.mark.parametrize(
+    "fault",
+    [
+        httpx.Response(504),
+        httpx.Response(400),
+        httpx.ReadTimeout("slow"),
+        httpx.Response(200, text=CUT_OFF_PAGE),
+    ],
+)
 async def test_a_failed_request_is_retried_after_a_wait(
     index: CommonCrawlIndex, fake_index: FakeIndex, fault: httpx.Response | Exception
 ) -> None:
@@ -110,7 +119,14 @@ async def test_a_failed_request_is_retried_after_a_wait(
 
 
 @pytest.mark.parametrize(
-    "fault", [httpx.Response(429), httpx.Response(503), httpx.RemoteProtocolError("closed")]
+    "fault",
+    [
+        httpx.Response(400),
+        httpx.Response(429),
+        httpx.Response(503),
+        httpx.RemoteProtocolError("closed"),
+        httpx.Response(200, text=CUT_OFF_PAGE),
+    ],
 )
 async def test_gives_up_after_three_retries(
     index: CommonCrawlIndex, fake_index: FakeIndex, fault: httpx.Response | Exception
@@ -132,8 +148,8 @@ async def test_no_captures_is_not_a_failure(index: CommonCrawlIndex, fake_index:
     [
         httpx.Response(404, text="Not Found"),
         httpx.Response(302, headers={"Location": "https://example.test/"}),
-        httpx.Response(200, text='{"url": "https://boards.gree'),
-        httpx.Response(200, text='{"other": 1}'),
+        httpx.Response(200, text="<html>\n"),
+        httpx.Response(200, text='{"other": 1}\n'),
     ],
 )
 async def test_an_unexpected_answer_is_an_error(
