@@ -76,6 +76,7 @@ class Candidate:
     country_codes: tuple[str, ...]
     remote_countries: tuple[str, ...] | None  # None = not stated; ("*",) = open to all
     remote_check_needed: bool  # remote, but the job doesn't say from where
+    country_check_needed: bool  # on-site or hybrid, but no country is confirmed
     employment_type: EmploymentType
     posted_date: date  # in UTC
     language: str
