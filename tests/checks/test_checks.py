@@ -90,8 +90,8 @@ def check_board(checker: JobChecker, raws: list[RawJob], **context: Any) -> Boar
     return checker.check_board(raws, **values | context)
 
 
-def rejection(raw: RawJob, date: datetime | None) -> Rejection:
-    return Rejection(7, raw.external_id, raw.url, "freelance", date, NOW)
+def rejection(raw: RawJob, date: datetime | None, reason: str = "freelance") -> Rejection:
+    return Rejection(7, raw.external_id, raw.url, reason, date, NOW)
 
 
 def days_ago(days: float) -> datetime:
@@ -408,6 +408,39 @@ def test_board_checks_a_changed_or_undated_rejection(
     raw = job(**dates)
     result = check_board(checker, [raw], earlier_rejections={"1": rejection(raw, recorded)})
     assert (len(result.accepted), result.skipped) == (1, 0)
+
+
+@pytest.mark.parametrize("copy_remains", [True, False])
+def test_board_checks_a_duplicate_again(checker: JobChecker, copy_remains: bool) -> None:
+    raw = job(source_posted_at=days_ago(2))
+    keys = {duplicate_key("Acme", raw.title, raw.location_text)} if copy_remains else set()
+    earlier = {"1": rejection(raw, source_date(raw), "duplicate")}
+    result = check_board(checker, [raw], other_board_keys=keys, earlier_rejections=earlier)
+    assert result.rejected == ([RejectedJob(raw, "duplicate")] if copy_remains else [])
+    assert (len(result.accepted), result.skipped) == (0 if copy_remains else 1, 0)
+
+
+@pytest.mark.parametrize("is_listed", [True, False])
+def test_board_checks_an_unlisted_job_again_once_listed(
+    checker: JobChecker, is_listed: bool
+) -> None:
+    raw = job(source_posted_at=days_ago(2), is_listed=is_listed)
+    earlier = {"1": rejection(raw, source_date(raw), "unlisted")}
+    result = check_board(checker, [raw], earlier_rejections=earlier)
+    assert not result.rejected
+    assert (len(result.accepted), result.skipped) == ((1, 0) if is_listed else (0, 1))
+
+
+@pytest.mark.parametrize(
+    "reason", ["freelance", "stale", "language_undetected", "country_unknown"]
+)
+def test_board_skips_other_reasons_while_the_date_is_unchanged(
+    checker: JobChecker, reason: str
+) -> None:
+    raw = job(source_posted_at=days_ago(2))
+    earlier = {"1": rejection(raw, source_date(raw), reason)}
+    result = check_board(checker, [raw], earlier_rejections=earlier)
+    assert result == BoardChecks(accepted=[], rejected=[], skipped=1)
 
 
 def test_content_hash_of_a_job_without_office_names_is_stable() -> None:

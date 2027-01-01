@@ -188,6 +188,7 @@ class JobChecker:
     ) -> BoardChecks:
         """Check a board's jobs, except those rejected earlier and unchanged since.
 
+        A duplicate is always checked again, and an unlisted job once it is listed.
         `first_seen` and `earlier_rejections` are by external ID. Record each rejection
         with the job's `source_date`, or the job is checked again next time.
         """
@@ -253,13 +254,18 @@ def content_hash(raw: RawJob, company_name: str) -> str:
 
 
 def source_date(raw: RawJob) -> datetime | None:
-    """The date to record with a rejection; while it stays the same, the job is unchanged."""
+    """The date to record with a rejection, to tell later whether the job has changed."""
     return raw.source_updated_at or raw.source_posted_at
 
 
 def _is_unchanged(raw: RawJob, earlier: Rejection | None) -> bool:
+    """Whether the earlier rejection is known to still hold, so that the job can be skipped."""
+    if earlier is None or earlier.reason == "duplicate":  # the other copy may be gone
+        return False
+    if earlier.reason == "unlisted" and raw.is_listed:  # Ashby keeps the date when listing a job
+        return False
     date = source_date(raw)
-    return earlier is not None and date is not None and earlier.source_updated_at == date
+    return date is not None and earlier.source_updated_at == date
 
 
 def _effective_date(raw: RawJob, first_seen_at: datetime) -> datetime:
