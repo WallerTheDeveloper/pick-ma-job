@@ -18,6 +18,7 @@ FILES = [
     "002_jobs.sql",
     "003_ingest_rejections.sql",
     "004_pipeline_runs.sql",
+    "005_rules_version.sql",
 ]
 # A trailing ? marks a nullable column.
 COLUMNS = {
@@ -26,8 +27,9 @@ COLUMNS = {
     "jobs": "id board_id external_id url apply_url? title title_norm company_name "
     "company_name_norm location_text work_mode country_codes remote_countries? employment_type "
     "language source_posted_at? first_seen_at last_seen_at effective_posted_at "
-    "description_short content_hash embedding? updated_at",
-    "ingest_rejections": "board_id external_id url reason source_updated_at? rejected_at",
+    "description_short content_hash embedding? updated_at rules_version?",
+    "ingest_rejections": "board_id external_id url reason source_updated_at? rejected_at "
+    "content_hash? rules_version?",
     "pipeline_runs": "id kind status started_at? finished_at? counts error?",
 }
 VALUE_SETS = [

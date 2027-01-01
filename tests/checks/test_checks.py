@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 
 from core.checks import (
+    RULES_VERSION,
     Accept,
     BoardChecks,
     JobChecker,
@@ -21,7 +22,7 @@ from core.checks import (
 )
 from core.location import LocationParser
 from core.models import Place, RawJob
-from repositories.jobs import NewJob
+from repositories.jobs import NewJob, StoredPosting
 from repositories.rejections import Rejection
 
 GEONAMES = Path(__file__).parents[1] / "location" / "geonames"
@@ -91,7 +92,9 @@ def check_board(checker: JobChecker, raws: list[RawJob], **context: Any) -> Boar
 
 
 def rejection(raw: RawJob, date: datetime | None, reason: str = "freelance") -> Rejection:
-    return Rejection(7, raw.external_id, raw.url, reason, date, NOW)
+    """As the pipeline records it with the current rules."""
+    hashed = content_hash(raw, "Acme GmbH")
+    return Rejection(7, raw.external_id, raw.url, reason, date, hashed, RULES_VERSION, NOW)
 
 
 def days_ago(days: float) -> datetime:
@@ -124,6 +127,7 @@ def test_every_field_is_filled(checker: JobChecker) -> None:
         source_posted_at=days_ago(3),
         description_short=ENGLISH,
         content_hash=content_hash(raw, "Acme GmbH"),
+        rules_version=RULES_VERSION,
     )
 
 
@@ -386,8 +390,7 @@ def test_board_skips_an_unchanged_rejection(
 ) -> None:
     first = check_board(checker, [job(title="Freelancer", **dates)])
     earlier = {r.job.external_id: rejection(r.job, source_date(r.job)) for r in first.rejected}
-    # Without a description, checking it would raise
-    again = job(title="Freelancer", description=None, **dates)
+    again = job(title="Freelancer", **dates)
     second = check_board(checker, [again], earlier_rejections=earlier)
     assert second == BoardChecks(accepted=[], rejected=[], skipped=1)
     assert not second.rejections_by_reason
@@ -425,7 +428,8 @@ def test_board_checks_an_unlisted_job_again_once_listed(
     checker: JobChecker, is_listed: bool
 ) -> None:
     raw = job(source_posted_at=days_ago(2), is_listed=is_listed)
-    earlier = {"1": rejection(raw, source_date(raw), "unlisted")}
+    unlisted = dataclasses.replace(raw, is_listed=False)
+    earlier = {"1": rejection(unlisted, source_date(raw), "unlisted")}
     result = check_board(checker, [raw], earlier_rejections=earlier)
     assert not result.rejected
     assert (len(result.accepted), result.skipped) == ((1, 0) if is_listed else (0, 1))
@@ -441,6 +445,47 @@ def test_board_skips_other_reasons_while_the_date_is_unchanged(
     earlier = {"1": rejection(raw, source_date(raw), reason)}
     result = check_board(checker, [raw], earlier_rejections=earlier)
     assert result == BoardChecks(accepted=[], rejected=[], skipped=1)
+
+
+def test_board_checks_an_edited_job_with_the_same_date_again(checker: JobChecker) -> None:
+    before = job(title="Freelance Designer", source_posted_at=days_ago(2))
+    earlier = {"1": rejection(before, source_date(before))}
+    edited = dataclasses.replace(before, title="Designer")
+    result = check_board(checker, [edited], earlier_rejections=earlier)
+    assert (len(result.accepted), result.skipped) == (1, 0)
+
+
+@pytest.mark.parametrize(
+    "recorded",
+    [
+        {"rules_version": RULES_VERSION - 1},
+        {"rules_version": None},
+        {"content_hash": None},
+    ],
+)
+def test_board_checks_a_rejection_by_other_rules_again(
+    checker: JobChecker, recorded: dict[str, None | int]
+) -> None:
+    raw = job(source_posted_at=days_ago(2))
+    earlier = {"1": dataclasses.replace(rejection(raw, source_date(raw)), **recorded)}
+    result = check_board(checker, [raw], earlier_rejections=earlier)
+    assert (len(result.accepted), result.skipped) == (1, 0)
+
+
+@pytest.mark.parametrize(
+    ("title", "version", "current"),
+    [
+        ("Software Engineer", RULES_VERSION, True),
+        ("Designer", RULES_VERSION, False),
+        ("Software Engineer", RULES_VERSION - 1, False),
+        ("Software Engineer", None, False),
+    ],
+)
+def test_stored_job_is_current(
+    checker: JobChecker, title: str, version: int | None, current: bool
+) -> None:
+    stored = StoredPosting(content_hash(job(), "Acme"), NOW, version)
+    assert checker.is_current(job(title=title), "Acme", stored) == current
 
 
 def test_content_hash_of_a_job_without_office_names_is_stable() -> None:
