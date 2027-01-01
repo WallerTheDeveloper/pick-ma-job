@@ -11,6 +11,7 @@ import pytest
 
 import cli
 from repositories.boards import BoardsRepo
+from repositories.runs import RunsRepo
 from tests.pipeline.conftest import FakeBoardApis
 
 
@@ -47,3 +48,21 @@ async def test_cleans_up_without_loading_a_model(
     peak = re.fullmatch(r"Peak memory \(RSS\): (\d+) MiB", caplog.messages[-2])
     assert peak is not None and int(peak[1]) > 0
     assert niceness == [cli.PIPELINE_NICENESS]
+
+
+async def test_exits_with_1_if_another_cleanup_is_in_progress(
+    database_url: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(cli.os, "nice", lambda increment: None)
+    monkeypatch.setenv("DATABASE_URL", database_url)
+    other = await asyncpg.connect(database_url)
+    try:
+        assert await RunsRepo(other).try_lock_cleanup()
+        with pytest.raises(SystemExit) as stopped:
+            await asyncio.to_thread(cli.main, ["cleanup"])
+        run = await other.fetchrow("SELECT kind, status, error FROM pipeline_runs")
+    finally:
+        await other.close()
+    assert stopped.value.code == 1
+    assert caplog.messages[-1] == "The cleanup was refused: a cleanup is already in progress"
+    assert tuple(run) == ("cleanup", "failed", "a cleanup is already in progress")

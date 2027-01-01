@@ -13,7 +13,7 @@ from core.models import FetchResult
 from repositories.boards import Board, BoardsRepo
 from repositories.jobs import JobsRepo
 from repositories.runs import RunsRepo
-from services.pipeline import FAILURE_LIMIT, PROGRESS_EVERY
+from services.pipeline import ABANDONED, FAILURE_LIMIT, PROGRESS_EVERY, RunRefused
 from sources import ashby, greenhouse
 from sources.robots import RobotsClient
 
@@ -21,6 +21,7 @@ logger = logging.getLogger(__name__)
 
 STALE_ATTEMPTS = 60
 STALE_RETRY_SECONDS = 1.0
+ALREADY_RUNNING = "a cleanup is already in progress"
 
 
 @dataclass(slots=True)
@@ -44,9 +45,18 @@ class CleanupCounts:
 
 
 class CleanupService:
-    """Does cleanups. They take no run lock, so a manual run can work at the same time."""
+    """Does cleanups, one at a time per database.
 
-    def __init__(self, pool: asyncpg.Pool, client: RobotsClient, *, stale_days: int) -> None:
+    Their lock isn't the manual runs' one, so a manual run can work at the same time.
+    """
+
+    def __init__(
+        self,
+        pool: asyncpg.Pool,  # of at least 2 connections: one holds the lock
+        client: RobotsClient,
+        *,
+        stale_days: int,
+    ) -> None:
         self._pool = pool
         self._client = client
         self._max_age = timedelta(days=stale_days)
@@ -55,17 +65,29 @@ class CleanupService:
         self._jobs = JobsRepo(pool)
 
     async def run(self) -> CleanupCounts:
-        """Do a cleanup and store its report; an error fails the run and propagates."""
+        """Do a cleanup and store its report.
+
+        Raises `RunRefused` if another one is in progress. Any other error fails the run and
+        propagates.
+        """
         run_id = (await self._runs.create("cleanup")).id
         await self._runs.start(run_id)
         logger.info("Cleanup run %d", run_id)
         counts = CleanupCounts()
         start = time.monotonic()
         try:
-            await self._remove_dead(counts)
-            counts.stale = await self._remove_stale()
-            counts.seconds = time.monotonic() - start
-            await self._runs.finish(run_id, "done", counts.to_dict())
+            async with self._pool.acquire() as lock_connection:
+                if not await RunsRepo(lock_connection).try_lock_cleanup():
+                    raise RunRefused(ALREADY_RUNNING)
+                if abandoned := await self._runs.fail_abandoned("cleanup", run_id, ABANDONED):
+                    logger.warning("Marked %d cleanups as failed that never finished", abandoned)
+                await self._remove_dead(counts)
+                counts.stale = await self._remove_stale()
+                counts.seconds = time.monotonic() - start
+                await self._runs.finish(run_id, "done", counts.to_dict())
+        except RunRefused as refusal:
+            await self._runs.finish(run_id, "failed", counts.to_dict(), str(refusal))
+            raise
         except BaseException as error:  # a cancelled run has failed too
             counts.seconds = time.monotonic() - start
             await self._record_crash(run_id, counts, error)
@@ -77,7 +99,7 @@ class CleanupService:
             await self._runs.finish(
                 run_id, "failed", counts.to_dict(), f"{type(error).__name__}: {error}"
             )
-        except Exception:  # the crash itself matters more
+        except Exception:  # the crash itself matters more; the next cleanup marks it as failed
             logger.exception("Storing the outcome of run %d failed", run_id)
 
     async def _remove_dead(self, counts: CleanupCounts) -> None:

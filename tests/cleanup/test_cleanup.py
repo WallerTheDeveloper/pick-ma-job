@@ -10,6 +10,7 @@ from core.models import FetchResult
 from repositories.boards import Board
 from repositories.runs import PipelineRun, RunsRepo
 from services import cleanup as cleanup_module
+from services.pipeline import RunRefused
 from sources.http import SourceClient
 from sources.robots import RobotsClient
 from tests.cleanup.conftest import Cleanup
@@ -181,12 +182,67 @@ async def test_job_that_a_manual_run_adds_meanwhile_is_kept(
         result = await fetch(client, board)
         pipeline.apis.boards["acme"] = [ashby_job(1)]
         await pipeline.run()
+        assert (await last_cleanup(pipeline)).status == "running"
         return result
 
     monkeypatch.setattr(cleanup_module, "_fetch", fetch_before_a_manual_run)
     counts = await cleanup()
     assert (counts.boards_ok, counts.dead) == (1, 0)
     assert await pipeline.titles() == ["Engineer 1"]
+
+
+async def test_earlier_cleanup_that_was_killed_is_marked_as_failed(
+    pipeline: Pipeline, cleanup: Cleanup
+) -> None:
+    killed = await pipeline.runs.create("cleanup")
+    manual = await pipeline.runs.create("manual")
+    for run in (killed, manual):
+        await pipeline.runs.start(run.id)
+    await cleanup()
+    stored = await pipeline.stored_run(killed.id)
+    assert (stored.status, stored.error) == ("failed", "the run stopped without finishing")
+    assert stored.finished_at is not None
+    assert (await pipeline.stored_run(manual.id)).status == "running"
+    assert (await last_cleanup(pipeline)).status == "done"
+
+
+async def test_second_cleanup_is_refused_and_does_nothing(
+    pipeline: Pipeline, cleanup: Cleanup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await pipeline.add_board("acme", [ashby_job(1), ashby_job(2)])
+    await pipeline.add_board("beta", [])
+    await pipeline.run()
+    await make_old(pipeline, "Engineer 1")
+    pipeline.apis.boards |= {"acme": [ashby_job(1)], "beta": 500}
+    fetching, go_on = asyncio.Event(), asyncio.Event()
+    fetch = cleanup_module._fetch
+
+    async def wait_and_fetch(client: RobotsClient, board: Board) -> FetchResult:
+        fetching.set()
+        await go_on.wait()
+        return await fetch(client, board)
+
+    monkeypatch.setattr(cleanup_module, "_fetch", wait_and_fetch)
+    first = asyncio.create_task(cleanup())
+    try:
+        await asyncio.wait_for(fetching.wait(), timeout=10)
+        running = await last_cleanup(pipeline)
+        pipeline.apis.fetched.clear()
+        with pytest.raises(RunRefused, match="a cleanup is already in progress"):
+            await asyncio.wait_for(cleanup(), timeout=10)
+        assert pipeline.apis.fetched == []
+        assert await pipeline.titles() == ["Engineer 1", "Engineer 2"]
+        assert (await pipeline.board("beta")).consecutive_failures == 0
+        refused = await last_cleanup(pipeline)
+        assert refused.id != running.id
+        assert (refused.status, refused.error) == ("failed", "a cleanup is already in progress")
+        assert (await pipeline.stored_run(running.id)).status == "running"
+    finally:
+        go_on.set()
+        counts = await asyncio.wait_for(first, timeout=10)
+    assert (counts.dead, counts.stale, counts.boards_failed) == (1, 1, 1)
+    assert (await pipeline.board("beta")).consecutive_failures == 1
+    assert (await pipeline.stored_run(running.id)).status == "done"
 
 
 async def test_crash_fails_the_run(

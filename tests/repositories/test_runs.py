@@ -75,6 +75,19 @@ async def test_the_lock_is_free_again_once_its_connection_returns(
         assert await RunsRepo(second).try_lock_manual()
 
 
+async def test_cleanups_have_a_lock_of_their_own(migrated_database_url: str) -> None:
+    async with (
+        asyncpg.create_pool(migrated_database_url, min_size=2, max_size=2) as pool,
+        pool.acquire() as second,
+    ):
+        async with pool.acquire() as first:
+            assert await RunsRepo(first).try_lock_cleanup()
+            assert not await RunsRepo(second).try_lock_cleanup()
+            assert await RunsRepo(second).try_lock_manual()
+            assert await RunsRepo(first).manual_lock_held()
+        assert await RunsRepo(second).try_lock_cleanup()
+
+
 async def test_fail_unfinished(conn: asyncpg.Connection) -> None:
     repo = RunsRepo(conn)
     queued, running, done, other = [await repo.create("manual") for _ in range(4)]

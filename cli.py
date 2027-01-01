@@ -80,7 +80,8 @@ async def open_ingestion(settings: Settings) -> AsyncIterator[Ingestion]:
 async def run_cleanup(settings: Settings) -> CleanupCounts:
     """Remove the dead and stale jobs from the database in `settings`."""
     async with (
-        asyncpg.create_pool(settings.database_url, min_size=1, max_size=1) as pool,
+        # One connection holds the cleanup's lock, the other one does the work.
+        asyncpg.create_pool(settings.database_url, min_size=1, max_size=2) as pool,
         SourceClient(settings.user_agent, settings.fetch_rate_per_sec) as http,
     ):
         client = RobotsClient(http, settings.user_agent)
@@ -121,9 +122,13 @@ def _run_pipeline(run_id: int | None) -> None:
 
 
 def _run_cleanup() -> None:
-    """Any error propagates, so the command exits with 1."""
+    """Exit with 1 if the cleanup is refused; any other error propagates, which does the same."""
     os.nice(PIPELINE_NICENESS)
-    counts = asyncio.run(run_cleanup(Settings()))
+    try:
+        counts = asyncio.run(run_cleanup(Settings()))
+    except RunRefused as error:
+        logger.error("The cleanup was refused: %s", error)
+        sys.exit(1)
     logger.info("Peak memory (RSS): %.0f MiB", _peak_memory_mib())
     logger.info("The cleanup is done: %s", json.dumps(counts.to_dict()))
 
