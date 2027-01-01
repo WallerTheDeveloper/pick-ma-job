@@ -74,6 +74,7 @@ def _parse_job(job: dict[str, Any], light: bool) -> RawJob:
         source_updated_at=optional_datetime(job, "updated_at"),
         description=None if light else _to_plain_text(optional_text(job, "content") or ""),
         is_listed=True,
+        office_names=_parse_office_names(job),
     )
 
 
@@ -87,6 +88,10 @@ def _parse_location(job: dict[str, Any]) -> str:
     names = [optional_text(job.get("location") or {}, "name")]
     names += [optional_text(office, "location") for office in job.get("offices") or []]
     return "; ".join(distinct(names))
+
+
+def _parse_office_names(job: dict[str, Any]) -> tuple[str, ...]:
+    return distinct(optional_text(office, "name") for office in job.get("offices") or [])
 
 
 def _to_plain_text(content: str) -> str:

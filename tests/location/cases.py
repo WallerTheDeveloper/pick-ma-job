@@ -59,7 +59,7 @@ REAL: list[Case] = [
     ),
     ("US / Canada", "onsite", "CA US"),
     ("Dublin/London", "onsite", "GB IE"),
-    ("New York City, Toronto, Chicago, EMEA, or Remote", "remote", "CA US"),
+    ("New York City, Toronto, Chicago, EMEA, or Remote", "remote", None),
     ("Chicago, IL; Atlanta, GA; Toronto, Canada", "onsite", "CA US"),
     ("Great Britain; London", "onsite", "GB"),
     ("London, England", "onsite", "GB"),
@@ -119,12 +119,16 @@ REAL: list[Case] = [
     ("Hybrid (UK)", "hybrid", "GB"),
     ("Hybrid", "hybrid", ""),
     ("Singapore Office", "onsite", "SG"),
+    ("Dallas Warehouse", "onsite", "US"),
     ("SEA", "onsite", ""),
     ("TOR", "onsite", ""),
     ("N/A", "onsite", ""),
     ("LOCATION", "onsite", ""),
     ("In-Office", "onsite", ""),
-    ("Distributed", "onsite", ""),
+    ("Distributed", "remote", None),
+    ("London, Dublin, UK-Remote", "remote", "GB IE"),
+    ("Hong Kong, China", "onsite", "HK"),
+    ("Cork, Munster", "onsite", "IE"),
 ]
 
 RULES: list[Case] = [
@@ -240,4 +244,30 @@ RULES: list[Case] = [
     ("London, NY, SF", "onsite", "GB US"),
     ("Smallville, NY", "onsite", "US"),
     ("Global - EMEA", "onsite", ""),
+    # A broad region is a list item, unless it covers the places beside it
+    ("Remote - London, EMEA", "remote", "GB"),
+    ("Remote - Toronto, EMEA", "remote", None),
+    ("Remote - Istanbul, Europe", "remote", "TR"),
+    ("Remote - Mexico City, LATAM", "remote", "MX"),
+    ("Remote - US, LATAM", "remote", None),
+    ("Remote - UK, South Africa", "remote", "GB ZA"),
+    ("Remote - UK, Africa", "remote", None),
+    ("Remote - London, EMEA, APAC", "remote", None),
+    # A country written with "remote" says nothing about the cities before it
+    ("Austin, Texas, UK-Remote", "remote", "GB US"),
+    ("Dublin, US-Remote", "remote", "US"),
+    ("Dublin, UK - Remote", "remote", "GB"),
+    ("London, UK, Dublin, UK-Remote", "remote", "GB"),
+    # A place that only says where the one before it is
+    ("Hong Kong", "onsite", "HK"),
+    ("Hong Kong, Shenzhen, China", "onsite", "CN HK"),
+    ("Macau, China", "onsite", "MO"),
+    ("Singapore, Hong Kong, China", "onsite", "CN HK SG"),
+    ("Hong Kong; China", "onsite", "CN HK"),
+    ("Munster", "onsite", "DE"),
+    ("Cork, Munster, Ireland", "onsite", "IE"),
+    # Distributed
+    ("Distributed - US", "remote", "US"),
+    ("Distributed, Global", "remote", "*"),
+    ("Not distributed, Berlin", "onsite", "DE"),
 ]

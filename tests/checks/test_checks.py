@@ -282,6 +282,27 @@ def test_unknown_country(checker: JobChecker, work_mode: str) -> None:
     assert check(checker, raw) == Reject("country_unknown")
 
 
+@pytest.mark.parametrize("work_mode", ["OnSite", "Hybrid"])
+@pytest.mark.parametrize("text", ["Barcelona", "Hybrid - Vancouver"])
+def test_a_city_without_a_country_is_kept(checker: JobChecker, text: str, work_mode: str) -> None:
+    new = accepted(checker, job(location_text=text, work_mode=work_mode))
+    assert (new.country_codes, new.remote_countries, new.location_text) == ((), None, text)
+
+
+@pytest.mark.parametrize("text", ["Hybrid", "N/A"])
+@pytest.mark.parametrize("office_names", [(), ("Headquarters",), ("Barcelona",)])
+def test_no_country_and_no_city(
+    checker: JobChecker, text: str, office_names: tuple[str, ...]
+) -> None:
+    raw = job(location_text=text, office_names=office_names)
+    assert check(checker, raw) == Reject("country_unknown")
+
+
+def test_country_from_an_office_name(checker: JobChecker) -> None:
+    new = accepted(checker, job(location_text="Hybrid", office_names=("Engineering", "Spain")))
+    assert (new.country_codes, new.location_text) == (("ES",), "Hybrid")
+
+
 def test_remote_without_countries_is_kept(checker: JobChecker) -> None:
     new = accepted(checker, job(location_text="Remote"))
     assert (new.work_mode, new.country_codes, new.remote_countries) == ("remote", (), None)
@@ -389,6 +410,12 @@ def test_board_checks_a_changed_or_undated_rejection(
     assert (len(result.accepted), result.skipped) == (1, 0)
 
 
+def test_content_hash_of_a_job_without_office_names_is_stable() -> None:
+    # Recorded before the field was added; a new hash embeds every stored job again
+    expected = "0188aa50f4f3fe57955ccf52da5b79fab7c351b28ad4e6fcc7a6e074f40f6823"
+    assert content_hash(job(), "Acme") == expected
+
+
 def test_content_hash_ignores_only_the_dates() -> None:
     raw = job()
     original = content_hash(raw, "Acme")
@@ -405,6 +432,7 @@ def test_content_hash_ignores_only_the_dates() -> None:
         "employment_type": "Intern",
         "description": ENGLISH + " " * 5000 + "More.",
         "is_listed": False,
+        "office_names": ("Spain",),
     }
     assert changes.keys() | dates.keys() == {field.name for field in dataclasses.fields(RawJob)}
     hashes = {content_hash(dataclasses.replace(raw, **{k: v}), "Acme") for k, v in changes.items()}

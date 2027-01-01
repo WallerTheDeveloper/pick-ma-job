@@ -1,3 +1,4 @@
+AE.01	Abu Dhabi	Abu Dhabi	292969
 AU.08	Western Australia	Western Australia	2058645
 AU.05	South Australia	South Australia	2061327
 AU.03	Northern Territory	Northern Territory	2064513
@@ -6,6 +7,8 @@ AU.06	Tasmania	Tasmania	2147291
 AU.04	Queensland	Queensland	2152274
 AU.02	New South Wales	New South Wales	2155400
 AU.01	Australian Capital Territory	Australian Capital Territory	2177478
+BH.19	Northern	Northern	7090974
+BR.27	São Paulo	Sao Paulo	3448433
 CA.01	Alberta	Alberta	5883102
 CA.02	British Columbia	British Columbia	5909050
 CA.03	Manitoba	Manitoba	6065171
@@ -19,6 +22,49 @@ CA.10	Quebec	Quebec	6115047
 CA.11	Saskatchewan	Saskatchewan	6141242
 CA.12	Yukon	Yukon	6185811
 CA.05	Newfoundland and Labrador	Newfoundland and Labrador	6354959
+CH.ZH	Zurich	Zurich	2657895
+CM.14	South	South	2221789
+CM.08	West	West	2222934
+CM.13	North	North	2223603
+DE.05	Hesse	Hesse	2905330
+DE.02	Bavaria	Bavaria	2951839
+DK.20	Zealand	Zealand	6418541
+ES.29	Madrid	Madrid	3117732
+FJ.05	Western	Western	2194371
+FJ.03	Northern	Northern	2199295
+GB.WLS	Wales	Wales	2634895
+GB.NIR	Northern Ireland	Northern Ireland	2641364
+GB.ENG	England	England	6269131
+GE.51	Tbilisi	Tbilisi	611716
+GH.09	Western	Western	2294076
+GH.06	Northern	Northern	2297169
+GM.05	Western	Western	2411683
+ID.02	Bali	Bali	1650535
+IE.M	Munster	Munster	7521315
+IL.05	Tel Aviv	Tel Aviv	293396
+IN.16	Maharashtra	Maharashtra	1264418
+IN.19	Karnataka	Karnataka	1267701
+IS.42	South	South	3337406
+IS.45	West	West	3426184
+JP.40	Tokyo	Tokyo	1850144
+MT.NOR	Northern	Northern	13733671
+MT.PRT	Port	Port	13733672
+MT.WST	Western	Western	13733675
+MX.15	México	Mexico	3523272
+MX.09	Mexico City	Mexico City	3527646
+NL.07	North Holland	North Holland	2749879
+NZ.E7	Auckland	Auckland	2193734
+NZ.G3	West Coast	West Coast	6612113
+PA.08	Panamá	Panama	3703433
+PR.031	Carolina	Carolina	4563244
+PR.054	Florida	Florida	4564993
+SE.26	Stockholm	Stockholm	2673722
+SO.04	Bay	Bay	64538
+TR.34	Istanbul	Istanbul	745042
+TT.11	Tobago	Tobago	3573606
+TT.05	Port of Spain	Port of Spain	3573891
+TW.03	Taipei	Taipei	7280290
+TW.04	Taiwan	Taiwan	7280291
 US.AR	Arkansas	Arkansas	4099753
 US.DC	District of Columbia	District of Columbia	4138106
 US.DE	Delaware	Delaware	4142224
@@ -70,3 +116,4 @@ US.KY	Kentucky	Kentucky	6254925
 US.MA	Massachusetts	Massachusetts	6254926
 US.PA	Pennsylvania	Pennsylvania	6254927
 US.VA	Virginia	Virginia	6254928
+UY.07	Florida	Florida	3442584

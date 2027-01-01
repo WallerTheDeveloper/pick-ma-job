@@ -107,12 +107,57 @@ def test_ashby_fields_come_first(
         ("Berlin", "Remote Sensing Engineer (Remote)", "remote"),
         ("Berlin", "Hybrid Cloud Engineer", "onsite"),
         ("Berlin", "Remoteness Analyst", "onsite"),
+        ("Berlin", "Distributed Systems Engineer", "onsite"),
     ],
 )
 def test_title_is_read_after_the_location(
     parser: LocationParser, text: str, title: str, mode: str
 ) -> None:
     assert parser.parse(job(text, title=title)) == expected(mode, "DE")
+
+
+@pytest.mark.parametrize(
+    ("text", "office_names", "mode", "result"),
+    [
+        ("Hybrid", ("Spain",), "hybrid", "ES"),
+        ("Hybrid", ("Spain", "London Office", "Sales"), "hybrid", "ES GB"),
+        ("Hybrid", ("Headquarters", "EMEA", "Barcelona"), "hybrid", ""),
+        ("Berlin", ("Spain",), "onsite", "DE"),
+        # The office must not contradict the city
+        ("Barcelona", ("Spain", "Germany"), "onsite", "ES"),
+        ("Barcelona", ("Germany",), "onsite", ""),
+        # An office does not say where a remote job can be done
+        ("Remote", ("Spain",), "remote", None),
+    ],
+)
+def test_office_names(
+    parser: LocationParser,
+    text: str,
+    office_names: tuple[str, ...],
+    mode: str,
+    result: str | None,
+) -> None:
+    assert parser.parse(job(text, office_names=office_names)) == expected(mode, result)
+
+
+@pytest.mark.parametrize(
+    ("text", "names_city"),
+    [
+        ("Barcelona", True),
+        ("Hybrid - Vancouver", True),
+        ("Victoria", True),
+        ("Hybrid", False),
+        ("N/A", False),
+        ("In-Office", False),
+        ("Smallville, WA", False),
+        ("Georgia", False),
+        ("Hybrid (EU)", False),
+        ("Anywhere except Barcelona", False),
+        ("", False),
+    ],
+)
+def test_names_city(parser: LocationParser, text: str, names_city: bool) -> None:
+    assert parser.names_city(text) is names_city
 
 
 def test_missing_data_fails_at_construction(tmp_path: Path) -> None:

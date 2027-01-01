@@ -28,7 +28,11 @@ def main(full: Path) -> None:
     SUBSET.mkdir(exist_ok=True)
     shutil.copyfile(full / "countryInfo.txt", SUBSET / "countryInfo.txt")
     with (full / "admin1CodesASCII.txt").open(encoding="utf-8") as file:
-        states = [line for line in file if line.startswith(("US.", "CA.", "AU."))]
+        states = [
+            line
+            for line in file
+            if line.startswith(("US.", "CA.", "AU.")) or _normalize(line.split("\t")[1]) in keys
+        ]
     (SUBSET / "admin1CodesASCII.txt").write_text("".join(states), encoding="utf-8")
     with (full / "cities15000.txt").open(encoding="utf-8") as file:
         cities = [line for line in file if keys & _names(line)]

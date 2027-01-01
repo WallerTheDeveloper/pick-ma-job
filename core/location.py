@@ -102,17 +102,43 @@ _GROUPS = {
 _WORLDWIDE_WORDS = frozenset({"worldwide", "anywhere", "global"})
 # What may stand beside a worldwide word without limiting it, as in `Anywhere in the world`
 _WORLDWIDE_REST = _WORLDWIDE_WORDS | {"world", "in", "the", "within", "from", "work"}
-_BROAD_WORDS = _listed(
-    "emea, apac, latam, amer, samer, na, mena, anz, benelux, americas, north america, "
-    "south america, latin america, central america, europe, asia, africa, oceania, "
-    "middle east, scandinavia"
-)
+_MIDDLE_EAST = _listed("AE, BH, CY, EG, IL, IQ, IR, JO, KW, LB, OM, PS, QA, SA, SY, TR, YE")
+_CAUCASUS = _listed("AM, AZ, GE")
+_CENTRAL_AMERICA = _listed("BS, BZ, CR, CU, DO, GT, HN, HT, JM, MX, NI, PA, PR, SV, TT")
+_LATAM = (_listed("SA"), _CENTRAL_AMERICA)
+_NONE: frozenset[str] = frozenset()
+# Broad word -> the GeoNames continents and the further countries it may cover. Where its
+# edges are disputed, the country is in: `Istanbul, Europe` is one place, not a list.
+_BROAD_AREAS = {
+    "emea": (_listed("EU, AF"), _MIDDLE_EAST | _CAUCASUS),
+    "apac": (_listed("AS, OC"), _NONE),
+    "latam": _LATAM,
+    "latin america": _LATAM,
+    "amer": (_listed("NA, SA"), _NONE),
+    "americas": (_listed("NA, SA"), _NONE),
+    "samer": (_listed("SA"), _NONE),
+    "south america": (_listed("SA"), _NONE),
+    "na": (_listed("NA"), _NONE),
+    "north america": (_listed("NA"), _NONE),
+    "central america": (_NONE, _CENTRAL_AMERICA),
+    "mena": (_listed("AF"), _MIDDLE_EAST),
+    "middle east": (_NONE, _MIDDLE_EAST),
+    "europe": (_listed("EU"), _CAUCASUS | {"CY", "TR"}),
+    "asia": (_listed("AS"), _NONE),
+    "africa": (_listed("AF"), _NONE),
+    "oceania": (_listed("OC"), _NONE),
+    "anz": (_NONE, _listed("AU, NZ")),
+    "benelux": (_NONE, _listed("BE, LU, NL")),
+    "scandinavia": (_NONE, _GROUPS["nordics"]),
+}
+# `Hong Kong, China` is one place: these have their own code, but are written with their state
+_PART_OF = {"HK": "CN", "MO": "CN"}
 _EXCLUSION = re.compile(r"\b(?:except|excluding|outside)\b")
 
 _REMOTE = r"\b(?<!not )(?<!non )(?:remote|anywhere|home ?office|teletravail|remoto"
 _HYBRID = r"\bh[iy]brid[eo]?\b"
 _TEXT_MODES: tuple[tuple[WorkMode, re.Pattern[str]], ...] = (
-    ("remote", re.compile(_REMOTE + r"|home based)\b")),
+    ("remote", re.compile(_REMOTE + r"|home based|distributed)\b")),
     ("hybrid", re.compile(_HYBRID)),
 )
 # In a title these words can also describe the product, not the job
@@ -133,11 +159,13 @@ _PIECE_SPLIT = re.compile(r"[;|/•·\n]")
 _CONJUNCTION = re.compile(r"(?<!,)\s+(?:or|OR|Or)\s+|,\s+or\s+|,?\s+(?:and|AND|And|&)\s+")
 _ELEMENT_SPLIT = re.compile(r"[,:()\[\]]|\s*[–—]\s*|\s+-+\s*|-+\s+")
 _FILLER = re.compile(
-    r"\b(?:fully|remote(?:ly)?|anywhere|h[iy]brid[eo]?|teletravail|remoto|on-?site|home[ -]?office"
-    r"|home[ -]based|offices?|hq|headquarters|based|friendly|first|only|travel[ -]required"
-    r"|greater|bay area|area|metro(?:politan)?|(?:east|west) coast|\d+)\b",
+    r"\b(?:fully|distributed|remote(?:ly)?|anywhere|h[iy]brid[eo]?|teletravail|remoto|on-?site"
+    r"|home[ -]?office|home[ -]based|offices?|hq|headquarters|based|friendly|first|only"
+    r"|travel[ -]required|warehouse|greater|bay area|area|metro(?:politan)?"
+    r"|(?:east|west) coast|\d+)\b",
     re.IGNORECASE,
 )
+_REMOTE_ITEM = re.compile(r"\bremote\b", re.IGNORECASE)
 _LEADING_WORDS = re.compile(r"^(?:(?:in|within|from|the)\s+)+", re.IGNORECASE)
 _LETTERS = str.maketrans(
     {"ø": "o", "Ø": "O", "ł": "l", "Ł": "L", "đ": "d", "Đ": "D", "ı": "i", "æ": "ae", "Æ": "AE"}
@@ -175,6 +203,7 @@ class _City(NamedTuple):
 class _Element(NamedTuple):
     text: str
     leads: bool = False  # a code written before its place, as in `US-SF`
+    is_remote_item: bool = False  # written together with "remote", as in `UK-Remote`
 
 
 @dataclass(slots=True)
@@ -192,6 +221,8 @@ class LocationParser:
         self._names: dict[str, tuple[_Reading, ...]] = {}
         self._codes: dict[str, tuple[_Reading, ...]] = {}
         self._cities: dict[str, tuple[_City, ...]] = {}
+        self._regions: dict[str, frozenset[str]] = {}  # first-level region -> its countries
+        self._continents: dict[str, str] = {}
         # States first: where a code has a state and a country reading, the state is preferred
         self._load_states(geonames_dir / "admin1CodesASCII.txt")
         self._load_countries(geonames_dir / "countryInfo.txt")
@@ -204,16 +235,43 @@ class LocationParser:
         countries = self._read_country_fields(job.countries, with_groups=remote)
         if not remote:
             if not countries:
-                for piece in self._pieces(job.location_text):
-                    countries |= self._resolve(piece)[0]
+                countries = self._named_countries(job.location_text)
+            if not countries:
+                countries = self._office_countries(job)
             return ParsedLocation(mode, tuple(sorted(countries)), None)
         if countries:
             return ParsedLocation(mode, (), tuple(sorted(countries)))
         return ParsedLocation(mode, (), self._remote_countries(job.location_text))
 
+    def names_city(self, text: str) -> bool:
+        """Whether a location names a city in GeoNames, even one that several countries have."""
+        return bool(self._named_cities(text))
+
+    def _named_countries(self, text: str) -> set[str]:
+        return {country for piece in self._pieces(text) for country in self._resolve(piece)[0]}
+
+    def _named_cities(self, text: str) -> list[_City]:
+        return [
+            city
+            for piece in self._pieces(text)
+            if not _EXCLUSION.search(piece.casefold())
+            for element in self._elements(piece)
+            if not _is_region(element.text)
+            and (_normalize(element.text) in _NEEDS_CITY or not self._readings(element.text))
+            for city in self._find_cities(element.text)
+        ]
+
+    def _office_countries(self, job: RawJob) -> set[str]:
+        """The countries in the office names that don't contradict a city in the location."""
+        found = {code for name in job.office_names for code in self._named_countries(name)}
+        cities = self._named_cities(job.location_text) if found else []
+        return found & {city.country for city in cities} if cities else found
+
     def _load_states(self, path: Path) -> None:
         for code, name, *_ in _rows(path):
             country, admin1 = code.split(".", 1)
+            key = _normalize(name)
+            self._regions[key] = self._regions.get(key, frozenset()) | {country}
             if country in _STATE_COUNTRIES:
                 self._names[_normalize(name)] = (_Reading(country, admin1),)
                 if country == "US":
@@ -223,9 +281,10 @@ class LocationParser:
                 _add(self._codes, code, _Reading(country, admin1))
 
     def _load_countries(self, path: Path) -> None:
-        for alpha2, alpha3, _, _, name, *_ in _rows(path):
+        for alpha2, alpha3, _, _, name, _, _, _, continent, *_ in _rows(path):
             if alpha2 in _DEFUNCT:
                 continue
+            self._continents[alpha2] = continent
             reading = _Reading(alpha2)
             for code in {alpha2, alpha3} - _NOT_A_CODE:
                 _add(self._codes, code, reading)
@@ -280,18 +339,31 @@ class LocationParser:
                 # `Berlin, Germany, EU` is one country; `EU, UK` is all of them
                 if f" {name} " in words and not (named and named <= members):
                     countries |= members
+            areas = self._broad_areas(piece)
             if countries:
                 found |= countries
+                # `London, EMEA` is one place; `Toronto, EMEA` is a list with an open end
+                incomplete |= not all(self._covers(area, countries) for area in areas)
             elif any(f" {word} " in words for word in _WORLDWIDE_WORDS):
                 rest = " ".join(_normalize(element.text) for element in self._elements(piece))
                 if _WORLDWIDE_REST.issuperset(re.findall(r"\w+", rest)):
                     return WORLDWIDE
                 incomplete = True  # `Anywhere in Europe`
-            elif any(f" {word} " in words for word in _BROAD_WORDS):
+            elif areas:
                 incomplete = True
         if incomplete or not found or not possible <= found:
             return None
         return tuple(sorted(found))
+
+    def _broad_areas(self, piece: str) -> list[tuple[frozenset[str], frozenset[str]]]:
+        # Without the country names, because South Africa is not all of Africa
+        texts = [e.text for e in self._elements(piece) if not self._readings(e.text)]
+        words = f" {' / '.join(re.sub(r'[^a-z0-9]+', ' ', _normalize(text)) for text in texts)} "
+        return [area for word, area in _BROAD_AREAS.items() if f" {word} " in words]
+
+    def _covers(self, area: tuple[frozenset[str], frozenset[str]], countries: set[str]) -> bool:
+        continents, members = area
+        return all(c in members or self._continents.get(c) in continents for c in countries)
 
     def _pieces(self, text: str) -> Iterator[str]:
         """Split a text into parts that are each read on their own."""
@@ -313,15 +385,23 @@ class LocationParser:
         )
 
     def _elements(self, piece: str) -> list[_Element]:
-        parts = [_clean(part) for part in _ELEMENT_SPLIT.split(_FILLER.sub(" ", piece))]
-        parts = [part for part in parts if part]
+        parts = [
+            (part, bool(_REMOTE_ITEM.search(item)))
+            for item in _ELEMENT_SPLIT.split(piece)
+            for part in map(_clean, _ELEMENT_SPLIT.split(_FILLER.sub(" ", item)))
+            if part
+        ]
         elements: list[_Element] = []
-        for part, following in zip(parts, [*parts[1:], ""], strict=False):
+        following_texts = [*(text for text, _ in parts[1:]), ""]
+        for (part, is_remote), following in zip(parts, following_texts, strict=False):
             # In `Jamaica Plain, MA` the state says that Jamaica is not the country
             in_state = _normalize(following) not in _CITY_STATES and any(
                 reading.admin1 for reading in self._readings(following)
             )
-            elements += self._break_up(part, codes_only=in_state)
+            elements += [
+                element._replace(is_remote_item=is_remote)
+                for element in self._break_up(part, codes_only=in_state)
+            ]
         return elements
 
     def _break_up(self, text: str, codes_only: bool) -> list[_Element]:
@@ -374,9 +454,46 @@ class LocationParser:
             # The country in `Georgia, USA` settles the state before it
             if not (after and after.source == "country" and after.country in meanings):
                 possible |= meanings
-        found = [outcome for outcome in outcomes if outcome]
-        explicit = {outcome.country for outcome in found if outcome.source == "country"}
-        return explicit or {outcome.country for outcome in found}, possible
+        self._drop_misreadings(elements, outcomes)
+        found = [
+            (outcome, element)
+            for outcome, element in zip(outcomes, elements, strict=True)
+            if outcome
+        ]
+        explicit = {outcome.country for outcome, _ in found if outcome.source == "country"}
+        if not explicit:
+            return {outcome.country for outcome, _ in found}, possible
+        if all(element.is_remote_item for outcome, element in found if outcome.source == "country"):
+            # `Dublin, UK-Remote` is a list, unless the UK has a Dublin
+            explicit |= {
+                outcome.country
+                for outcome, element in found
+                if not element.is_remote_item
+                and not any(city.country in explicit for city in self._find_cities(element.text))
+            }
+        return explicit, possible
+
+    def _drop_misreadings(
+        self, elements: list[_Element], outcomes: list[_Outcome | None]
+    ) -> None:
+        """Drop the places that only say where the place before them is."""
+        named = {outcome.country for outcome in outcomes if outcome and outcome.source == "country"}
+        previous: _Outcome | None = None
+        for index, outcome in enumerate(outcomes):
+            if outcome and previous and outcome.country != previous.country:
+                # Munster, in `Cork, Munster`, is the Irish province and not the German city
+                regions = self._regions.get(_normalize(elements[index].text), frozenset())
+                is_region = outcome.source == "city" and previous.country in regions
+                # `Singapore, Hong Kong, China` is a list of countries
+                is_state = (
+                    outcome.source == "country"
+                    and named == {previous.country, outcome.country}
+                    and _PART_OF.get(previous.country) == outcome.country
+                )
+                if is_region or is_state:
+                    outcomes[index] = None
+                    continue
+            previous = outcome or previous
 
     def _resolve_state(
         self,
@@ -493,7 +610,7 @@ def _work_mode(job: RawJob) -> WorkMode:
 
 
 def _is_region(text: str) -> bool:
-    return _normalize(text) in _BROAD_WORDS | _WORLDWIDE_WORDS | _GROUPS.keys()
+    return _normalize(text) in _BROAD_AREAS.keys() | _WORLDWIDE_WORDS | _GROUPS.keys()
 
 
 def _outcome(reading: _Reading, qualifies: bool = False) -> _Outcome:

@@ -54,6 +54,7 @@ async def test_every_field_is_mapped(client: RobotsClient, api: respx.MockRouter
         source_updated_at=datetime.fromisoformat("2026-11-02T14:30:00+00:00"),
         description="Build & run",
         is_listed=True,
+        office_names=("HQ", "Remote", "US"),
     )
     assert api.calls.last.request.url.query == b"content=true"
 
@@ -74,6 +75,15 @@ async def test_missing_optional_values(
     blanks = dict.fromkeys(("offices", "first_published", "updated_at", "content"))
     job = await fetch_one(client, api, JOB | blanks | {"location": location})
     assert (job.location_text, job.source_posted_at, job.description) == ("", None, "")
+    assert job.office_names == ()
+
+
+async def test_office_names_are_not_part_of_the_location(
+    client: RobotsClient, api: respx.MockRouter
+) -> None:
+    offices = [{"name": " Spain "}, {"name": None}, {"name": "Spain", "location": ""}]
+    job = await fetch_one(client, api, JOB | {"location": {"name": "Hybrid"}, "offices": offices})
+    assert (job.location_text, job.office_names) == ("Hybrid", ("Spain",))
 
 
 @pytest.mark.parametrize("missing", [{}, {"first_published": None}], ids=["absent", "null"])

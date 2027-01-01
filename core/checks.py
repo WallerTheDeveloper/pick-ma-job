@@ -147,7 +147,11 @@ class JobChecker:
         if language is None:
             return Reject("language_undetected")
         location = self._parser.parse(raw)
-        if location.work_mode != "remote" and not location.country_codes:
+        if (
+            location.work_mode != "remote"
+            and not location.country_codes
+            and not self._parser.names_city(raw.location_text)
+        ):
             return Reject("country_unknown")
         return Accept(
             NewJob(
@@ -243,6 +247,8 @@ def content_hash(raw: RawJob, company_name: str) -> str:
     """
     values = dataclasses.asdict(raw) | {"company_name": company_name}
     del values["source_posted_at"], values["source_updated_at"]
+    if not raw.office_names:
+        del values["office_names"]  # so that jobs without them keep the hash they had before
     return hashlib.sha256(json.dumps(values, sort_keys=True).encode()).hexdigest()
 
 
