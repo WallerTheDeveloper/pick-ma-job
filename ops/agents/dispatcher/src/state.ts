@@ -19,6 +19,7 @@ export type QueueEntry = { page: string; since: string; blocker: string | null }
 /** A /clear the dispatcher types into an agent's session once the session is idle. */
 export type ClearRequest = {
   reason: string
+  /** A turn must have ended after this. */
   requestedAt: string
   /** Events from this outbox id on wait until the clear is done; earlier ones are delivered first. */
   holdFrom: number
@@ -28,6 +29,28 @@ export type ClearRequest = {
   tell?: boolean
   /** Delete _bmad-output in the agent's own worktree once the clear is done: its ticket is Done or Dropped. */
   cleanOutput?: boolean
+  /** Sent to the human without a sound once the clear is done; it also takes the buttons away. */
+  note?: string
+  /** Stop the session instead of typing /clear, unless events wait for it: it was idle too long. */
+  stop?: boolean
+}
+
+/**
+ * The context of a developer whose ticket is Done or Dropped. It stays open for its human, who
+ * gets the buttons "Clear context" and "Continue conversation" in Telegram (D-181).
+ */
+export type OpenContext = {
+  ticket: string
+  /** The ticket's Notion page id and status. */
+  page: string
+  status: string
+  since: string
+  /** When the turn that saved unfinished work ended, in milliseconds; null until then. */
+  savedAt: number | null
+  /** The human has the buttons. */
+  asked: boolean
+  /** The human pressed "Continue conversation". */
+  kept: boolean
 }
 
 export type State = {
@@ -49,6 +72,8 @@ export type State = {
   involved: Record<string, string[]>
   /** Agent -> a pending /clear. */
   clears: Record<string, ClearRequest>
+  /** Developer -> its context after a ticket. Never together with a pending /clear. */
+  openContexts: Record<string, OpenContext>
   /** Agent -> when an event was last delivered to it. */
   lastDelivered: Record<string, string>
   /** false until the first Decisions poll has recorded the rows as they were. */
@@ -71,6 +96,7 @@ export function emptyState(): State {
     nextId: 1,
     involved: {},
     clears: {},
+    openContexts: {},
     lastDelivered: {},
     decisionsSeeded: false,
     decisionStatuses: {},

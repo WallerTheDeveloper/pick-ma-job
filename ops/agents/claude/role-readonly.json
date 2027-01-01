@@ -1,5 +1,13 @@
 {
   "permissions": {
+    "ask": [
+      "mcp__notion__API-patch-page",
+      "mcp__notion__API-post-page",
+      "mcp__notion__API-update-page-markdown",
+      "mcp__notion__API-create-a-comment",
+      "mcp__notion__API-patch-block-children",
+      "mcp__notion__API-update-a-block"
+    ],
     "deny": [
       "Bash(git push*)",
       "Bash(git switch*)",

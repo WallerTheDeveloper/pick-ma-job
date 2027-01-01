@@ -3,9 +3,14 @@ import { makeHandler } from '../src/http.ts'
 
 const SECRET = 'k'.repeat(40)
 
-function setup(result: 'delivered' | 'queued' = 'delivered', clear: 'accepted' | 'unavailable' = 'accepted') {
+function setup(
+  result: 'delivered' | 'queued' = 'delivered',
+  clear: 'accepted' | 'unavailable' = 'accepted',
+  keep: 'kept' | 'clearing' | 'unavailable' = 'kept',
+) {
   const messages: { from: string; to: string; text: string }[] = []
   const clears: string[] = []
+  const keeps: string[] = []
   const backlog: { from: string; title: string; text: string }[] = []
   const decisions: { from: string; kind: string; title: string; text: string }[] = []
   const handler = makeHandler({
@@ -18,6 +23,10 @@ function setup(result: 'delivered' | 'queued' = 'delivered', clear: 'accepted' |
     clearRequest: async (agent) => {
       clears.push(agent)
       return clear
+    },
+    keepRequest: async (agent) => {
+      keeps.push(agent)
+      return keep
     },
     addBacklog: async (from, title, text) => {
       if (title === 'fail') throw new Error('Notion POST /v1/pages failed (400): bad')
@@ -38,7 +47,7 @@ function setup(result: 'delivered' | 'queued' = 'delivered', clear: 'accepted' |
         body: init.body,
       }),
     )
-  return { messages, clears, backlog, decisions, request }
+  return { messages, clears, keeps, backlog, decisions, request }
 }
 
 const body = (value: unknown) => JSON.stringify(value)
@@ -91,6 +100,18 @@ describe('dispatcher HTTP', () => {
     expect((await request('/clear-request', { headers: { 'x-pmj-secret': 'wrong' }, body: body({ from: 'sofia' }) })).status).toBe(403)
     expect(clears).toEqual(['sofia'])
     expect((await setup('delivered', 'unavailable').request('/clear-request', { body: body({ from: 'sofia' }) })).status).toBe(503)
+  })
+
+  test('POST /keep-request asks for a roster agent; 409 once a clear is on its way, 503 when sessions are not managed', async () => {
+    const { request, keeps } = setup()
+    expect((await request('/keep-request', { body: body({ from: 'amelia-1' }) })).status).toBe(200)
+    expect((await request('/keep-request', { body: body({ from: 'ghost' }) })).status).toBe(400)
+    expect((await request('/keep-request', { headers: { 'x-pmj-secret': 'wrong' }, body: body({ from: 'amelia-1' }) })).status).toBe(403)
+    expect(keeps).toEqual(['amelia-1'])
+    const clearing = await setup('delivered', 'accepted', 'clearing').request('/keep-request', { body: body({ from: 'amelia-1' }) })
+    expect(clearing.status).toBe(409)
+    expect(await clearing.text()).toBe('your context is already being cleared, once this turn ends')
+    expect((await setup('delivered', 'accepted', 'unavailable').request('/keep-request', { body: body({ from: 'amelia-1' }) })).status).toBe(503)
   })
 
   test('POST /backlog creates a Draft and answers its URL; refuses bad titles and texts', async () => {

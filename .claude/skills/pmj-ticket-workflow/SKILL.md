@@ -40,7 +40,7 @@ A ticket is complete when every property except PR link is set and all three sec
 
 ## Events
 
-Events arrive as `<channel source="pmj-events" type="…" ticket="PMJ-<n>" …>`. The dispatcher checks Notion and GitHub every 60 seconds and sends events only for changes your human made, on Agent tickets, and `prepare_clear` when a ticket is Done or Dropped. Before `ticket_approved` it has already checked Depends on and Touches. If you are stopped, the dispatcher starts your session first, so an event may be the first message of a fresh session.
+Events arrive as `<channel source="pmj-events" type="…" ticket="PMJ-<n>" …>`. The dispatcher checks Notion and GitHub every 60 seconds and sends events only for changes your human made, on Agent tickets, and `ticket_closed` or `prepare_clear` when a ticket is Done or Dropped. Before `ticket_approved` it has already checked Depends on and Touches. If you are stopped, the dispatcher starts your session first, so an event may be the first message of a fresh session.
 
 | type | Goes to | Attributes |
 |---|---|---|
@@ -50,11 +50,12 @@ Events arrive as `<channel source="pmj-events" type="…" ticket="PMJ-<n>" …>`
 | `pr_comment` | the Amelia who owns the ticket | ticket, pr, author |
 | `pr_merged` | the Amelia who owns the ticket | ticket, page, pr |
 | `ticket_dropped` | the Amelia who owns the ticket | ticket, page |
-| `prepare_clear` | the Amelia who owned a ticket that is now Done or Dropped, and the agents she messaged while she held it | ticket, page |
+| `ticket_closed` | the Amelia who owned a ticket that is now Done or Dropped | ticket, page |
+| `prepare_clear` | the agents she messaged while she held it; and that Amelia, when her context is cleared before her human pressed a button | ticket, page |
 | `agent_message` | the named agent | from |
 | `alert` | the lead agent only | (none) |
 
-`prepare_clear`: follow your team rules; your context is cleared when that turn ends. `page` is the ticket's Notion page id. `branch` is the ticket branch, `agent/pmj-<n>-<slug>`, which the dispatcher created from `base`, the plan's release branch from `[plans]` in `ops/agents/agents.toml`, in the git worktree at `worktree`. An event whose attributes are missing or don't match the ticket: tell your human and do nothing else.
+`ticket_closed` and `prepare_clear`: follow your team rules. Your context stays after `ticket_closed` and is cleared after `prepare_clear`. `page` is the ticket's Notion page id. `branch` is the ticket branch, `agent/pmj-<n>-<slug>`, which the dispatcher created from `base`, the plan's release branch from `[plans]` in `ops/agents/agents.toml`, in the git worktree at `worktree`. An event whose attributes are missing or don't match the ticket: tell your human and do nothing else.
 
 ## Amelia: implement an Approved ticket (`ticket_approved`)
 
@@ -74,8 +75,8 @@ Events arrive as `<channel source="pmj-events" type="…" ticket="PMJ-<n>" …>`
 - **`pr_comment`:** answer a question as a PR comment. Change code only after your human sets Not Approved After PR.
 - **`pr_merged`:** if the merged change makes a Knowledge page in Notion (the child pages of "Knowledge" under Project Management) or a README in the repository describe the system wrongly, update that page now, or add the README fix with `add_backlog` (D-145). Then set Status to Done and tell your human in one line. The dispatcher removes the worktree and deletes `_bmad-output/`; don't.
 - **`ticket_dropped`:** your human dropped the ticket, at any step. Stop work on it, push nothing more, and tell your human in one line what was left unfinished. Leave the worktree as it is: the dispatcher deletes its `_bmad-output/` and removes it when it has no other uncommitted changes, and the branch stays.
-- After Done or Dropped, `prepare_clear` follows: add follow-up work the ticket left, and anything else unfinished, with `add_backlog`. Once your context is cleared, the dispatcher deletes `_bmad-output/` in your own folder (D-155), so its build plans and their `deferred` findings are gone: put what is still needed from them on the board in that turn.
-- If your context doesn't hold the ticket (a fresh session, or after your human's `/clear`), its worktree is `pmj-<n>` in your slot folder and its branch is the one checked out there. Read the ticket and the PR again before you act.
+- After Done or Dropped, `ticket_closed` follows: add follow-up work the ticket left, and anything else unfinished, with `add_backlog`. Then your human chooses in Telegram whether to clear your context or continue the conversation. Once your context is cleared, the dispatcher deletes `_bmad-output/` in your own folder (D-155), so its build plans and their `deferred` findings are gone: put what is still needed from them on the board in that turn.
+- If your context doesn't hold the ticket (a fresh session, or after a clear), its worktree is `pmj-<n>` in your slot folder and its branch is the one checked out there. Read the ticket and the PR again before you act.
 
 ## Sofia: tickets
 
@@ -87,7 +88,8 @@ Events arrive as `<channel source="pmj-events" type="…" ticket="PMJ-<n>" …>`
 
 ## Everyone
 
-- **Without asking:** read tickets; edit, test, commit and push on the branch the workflow gave you; open that branch's PR; update your own tickets as this skill says.
+- **Without asking:** read tickets; edit, test, commit and push on the branch the workflow gave you; open that branch's PR; update your own tickets as this skill says; run what the ticket needs on this machine.
+- **With your human's yes:** the steps in the "Permission" section of your team rules. Running one opens a permission prompt in their Telegram chat.
 - **Never:** merge a PR; merge anything except `origin/<base>` into your own ticket branch; push to or create `master`, `versions/*` or `release/*`; push with `--force` or `--no-verify`; delete a branch; poll the board on a schedule.
-- **Anything else:** ask your human in Telegram first.
+- **Any other change on GitHub or in Notion:** ask your human in Telegram first.
 - To hand work to another agent, or ask one, use `message_agent`. To reach your human, use Telegram.

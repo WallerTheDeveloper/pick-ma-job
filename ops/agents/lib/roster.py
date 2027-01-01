@@ -3,8 +3,8 @@
 Commands:
   list <roster> [--skills-dir DIR]
       One line per agent: name, display, skill, role, notion and github
-      ("yes" or "no"), port and model ("-" when unset), and figma ("yes" or
-      "no"), separated by tabs.
+      ("yes" or "no"), port and model ("-" when unset), figma ("yes" or "no")
+      and permission mode ("default" or "auto"), separated by tabs.
       With --skills-dir, fail if an agent's skill folder is missing there.
   plans <roster>
       One line per plan: plan name and its release branch, separated by a tab.
@@ -19,8 +19,10 @@ Commands:
       Print the agent's Claude Code settings: agent-settings.json merged with
       role-workflow.json (github agents, plus Edit in their folder and slot) or
       role-readonly.json, and with figma.json for figma agents, all from
-      --claude-dir. With --hooks-dir, add the hooks
-      that record when the session is busy or idle (claude/hooks/activity.sh).
+      --claude-dir, with the agent's permission mode and its own folders. With
+      --hooks-dir, add the hooks that record when the session is busy or idle
+      (claude/hooks/activity.sh) and that open a permission prompt for the steps
+      the human decides on (claude/hooks/ask_first.py).
 
 Exits 1 with a message on stderr when the roster is invalid.
 """
@@ -30,6 +32,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import shlex
 import sys
 import tomllib
 from dataclasses import dataclass
@@ -40,9 +43,11 @@ CHAT_ID_PATTERN = re.compile(r"^[0-9]{1,20}$")
 FIELDS = ("name", "display", "skill", "role")
 FLAGS = ("notion", "github", "figma")
 OPTIONAL_INTS = ("port",)
-OPTIONAL_STRINGS = ("model",)
+OPTIONAL_STRINGS = ("model", "permission_mode")
 # A Claude Code model alias, or a full model id such as claude-sonnet-5-5, optionally with [1m].
 MODEL_PATTERN = re.compile(r"^(opus|sonnet|haiku|fable|opusplan|claude-[a-z0-9]+(-[a-z0-9]+)*)(\[1m\])?$")
+# "auto": Claude Code's safety check decides on what no permission rule covers. "default": the human does.
+PERMISSION_MODES = ("default", "auto")
 # Claude Code hook events that claude/hooks/activity.sh records, and the state each one writes.
 # A turn ends with Stop, StopFailure (an API error) or Interrupt.
 ACTIVITY_HOOKS = (
@@ -74,6 +79,7 @@ class Agent:
     figma: bool = False
     port: int | None = None
     model: str | None = None
+    permission_mode: str = "default"
 
 
 def load_roster(path: Path) -> list[Agent]:
@@ -133,7 +139,10 @@ def load_roster(path: Path) -> list[Agent]:
             raise RosterError(
                 f"agent #{index}: 'model' must be a model alias such as \"sonnet\" or a model id such as \"claude-sonnet-5-5\""
             )
-        agents.append(Agent(**values, **flags, port=port, model=model))
+        mode = entry.get("permission_mode", "default")
+        if mode not in PERMISSION_MODES:
+            raise RosterError(f"agent #{index}: 'permission_mode' must be one of {', '.join(PERMISSION_MODES)}")
+        agents.append(Agent(**values, **flags, port=port, model=model, permission_mode=mode))
     return agents
 
 
@@ -241,6 +250,13 @@ def activity_hooks(hooks_dir: str) -> dict:
     return hooks
 
 
+def ask_first_hook(hooks_dir: str, folders: list[str]) -> dict:
+    """The hook that runs claude/hooks/ask_first.py. Its "Bash" matcher covers Monitor's commands too."""
+    script = check_path(hooks_dir, "hooks dir") + "/ask_first.py"
+    command = shlex.join(["python3", script, *folders])
+    return {"matcher": "Bash|Edit|Write|NotebookEdit", "hooks": [{"type": "command", "command": command, "timeout": 10}]}
+
+
 def merged_settings(
     claude_dir: Path,
     agent: Agent,
@@ -251,11 +267,13 @@ def merged_settings(
 ) -> dict:
     """agent-settings.json plus the agent's role file, and figma.json for figma agents.
 
-    Permission lists are concatenated and enabledPlugins tables merged.
+    Permission lists are concatenated and enabledPlugins tables merged. The agent's own folders,
+    its worktree and a workflow agent's ticket slot, go into the rules of auto mode.
 
     repo_dir is the clone the launcher runs from. Its launcher, hooks and credential helper
     run with the agents' user, so no agent may edit it with its file tools.
-    hooks_dir holds activity.sh; with it, the settings record when the session is busy or idle.
+    hooks_dir holds activity.sh and ask_first.py; with it, the settings record when the session is
+    busy or idle, and ask the human first where a permission rule can't.
     """
     base = json.loads((claude_dir / "agent-settings.json").read_text(encoding="utf-8"))
     extras = [f"role-{role_name(agent)}.json"] + (["figma.json"] if agent.figma else [])
@@ -265,16 +283,21 @@ def merged_settings(
         for key, rules in extra.get("permissions", {}).items():
             permissions[key] = permissions.get(key, []) + rules
         base.setdefault("enabledPlugins", {}).update(extra.get("enabledPlugins", {}))
+    permissions["defaultMode"] = agent.permission_mode
+    folders = [check_path(project_root, "project root")]
     if agent.github:
+        folders.append(check_path(slot_dir, "slot dir"))
         # Pre-approve file edits only in the agent's own folder and its ticket slot.
-        for folder in (check_path(project_root, "project root"), check_path(slot_dir, "slot dir")):
+        for folder in folders:
             permissions["allow"].append(f"Edit(/{folder}/**)")
+    base["autoMode"]["environment"].append(f"This agent's own folders: {' and '.join(folders)}.")
     if repo_dir is not None:
         permissions.setdefault("deny", []).append(f"Edit(/{check_path(repo_dir, 'repo dir')}/**)")
     if hooks_dir is not None:
         hooks = base.setdefault("hooks", {})
         for event, entries in activity_hooks(hooks_dir).items():
             hooks[event] = hooks.get(event, []) + entries
+        hooks["PreToolUse"].append(ask_first_hook(hooks_dir, folders))
     return base
 
 
@@ -321,7 +344,10 @@ def main(argv: list[str]) -> int:
                 model = agent.model or "-"
                 figma = "yes" if agent.figma else "no"
                 sys.stdout.write(
-                    "\t".join((agent.name, agent.display, agent.skill, agent.role, *flags, port, model, figma)) + "\n"
+                    "\t".join((
+                        agent.name, agent.display, agent.skill, agent.role, *flags, port, model, figma,
+                        agent.permission_mode,
+                    )) + "\n"
                 )
         elif args.command == "dispatcher":
             sys.stdout.write(f"{load_dispatcher_port(args.roster)}\n")

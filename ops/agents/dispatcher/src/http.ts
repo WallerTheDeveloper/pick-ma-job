@@ -1,6 +1,7 @@
 // The dispatcher's HTTP side on 127.0.0.1. Agents' channels POST here: messages for other agents
-// (/agent-message), a request to clear the agent's own context (/clear-request) and unfinished
-// work to keep as a Draft ticket (/backlog) and a decision or open question for Decisions (/decision).
+// (/agent-message), a request to clear the agent's own context (/clear-request) or to keep it
+// after a ticket (/keep-request), unfinished work to keep as a Draft ticket (/backlog) and a
+// decision or open question for Decisions (/decision).
 
 import { AGENT_NAME, checkRequest, MAX_BODY_BYTES, MAX_TEXT_CHARS } from '../../channel/src/core.ts'
 
@@ -15,11 +16,15 @@ export type HandlerOptions = {
   agents: Set<string>
   agentMessage: (from: string, to: string, text: string) => Promise<'delivered' | 'queued'>
   clearRequest: (agent: string) => Promise<'accepted' | 'unavailable'>
+  keepRequest: (agent: string) => Promise<'kept' | 'clearing' | 'unavailable'>
   addBacklog: (from: string, title: string, text: string) => Promise<string>
   proposeDecision: (from: string, kind: DecisionKind, title: string, text: string) => Promise<string>
 }
 
 export class MessageError extends Error {}
+
+const PATHS = ['/agent-message', '/clear-request', '/keep-request', '/backlog', '/decision']
+const NOT_MANAGED = 'the dispatcher does not run agent sessions (PMJ_MANAGE_AGENTS=0)'
 
 function objectBody(raw: unknown): Record<string, unknown> {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new MessageError('body must be a JSON object')
@@ -34,7 +39,8 @@ function rosterAgent(body: Record<string, unknown>, key: string, agents: Set<str
   return value
 }
 
-export function parseClearRequest(raw: unknown, agents: Set<string>): { from: string } {
+/** The body of /clear-request and /keep-request: only the agent whose context it is. */
+export function parseContextRequest(raw: unknown, agents: Set<string>): { from: string } {
   return { from: rosterAgent(objectBody(raw), 'from', agents) }
 }
 
@@ -87,7 +93,7 @@ export function makeHandler(options: HandlerOptions): (req: Request) => Promise<
     if (refusal) return new Response(refusal.reason, { status: refusal.status })
     if (isHealth) return new Response('ok')
 
-    if (!['/agent-message', '/clear-request', '/backlog', '/decision'].includes(url.pathname)) {
+    if (!PATHS.includes(url.pathname)) {
       return new Response('not found', { status: 404 })
     }
     if (req.method !== 'POST') return new Response('POST only', { status: 405 })
@@ -105,11 +111,17 @@ export function makeHandler(options: HandlerOptions): (req: Request) => Promise<
     }
     try {
       if (url.pathname === '/clear-request') {
-        const { from } = parseClearRequest(raw, options.agents)
+        const { from } = parseContextRequest(raw, options.agents)
         const result = await options.clearRequest(from)
-        return result === 'accepted'
-          ? new Response('accepted', { status: 202 })
-          : new Response('the dispatcher does not run agent sessions (PMJ_MANAGE_AGENTS=0)', { status: 503 })
+        return result === 'accepted' ? new Response('accepted', { status: 202 }) : new Response(NOT_MANAGED, { status: 503 })
+      }
+      if (url.pathname === '/keep-request') {
+        const { from } = parseContextRequest(raw, options.agents)
+        const result = await options.keepRequest(from)
+        if (result === 'unavailable') return new Response(NOT_MANAGED, { status: 503 })
+        return result === 'kept'
+          ? new Response('kept')
+          : new Response('your context is already being cleared, once this turn ends', { status: 409 })
       }
       if (url.pathname === '/backlog') {
         const { from, title, text } = parseBacklog(raw, options.agents)

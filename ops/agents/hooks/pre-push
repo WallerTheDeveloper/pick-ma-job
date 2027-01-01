@@ -6,7 +6,8 @@
 #   - the current branch is agent/pmj-<n>-<slug> or agent/plan-<slug>;
 #   - every ref pushed is that branch, to the same branch name on the remote;
 #   - it adds commits: no deletion and no force push.
-# GitHub's rulesets enforce the same on the server; this hook makes a mistake fail early.
+# GitHub's ruleset refuses agents' pushes to master, release/* and versions/* too. Only this hook
+# keeps an agent off another agent's branch.
 set -euo pipefail
 
 refuse() {

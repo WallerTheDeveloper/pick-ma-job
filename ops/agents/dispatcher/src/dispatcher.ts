@@ -22,9 +22,9 @@ import {
   type Editor,
   type Ticket,
 } from './rules.ts'
-import type { AgentEvent, State } from './state.ts'
+import type { AgentEvent, ClearRequest, State } from './state.ts'
 import { decisionRef, type DecisionPage, type TicketPage } from './notion.ts'
-import type { TelegramPort } from './telegram.ts'
+import { CLEAR_BUTTON, KEEP_BUTTON, type TelegramPort } from './telegram.ts'
 
 const MAX_EVENT_TEXT = 15_000
 const MAX_ITEM_TEXT = 2_000
@@ -343,7 +343,7 @@ export class Dispatcher {
         delete state.assignments[ticket.id]
         delete state.seenFeedback[ticket.id]
         this.o.log(`${ref}: ${assignment.agent} is free again`)
-        if (!this.clearAfterTicket(ticket, assignment)) await this.cleanAgentOutput(assignment.agent)
+        await this.afterTicket(ticket, assignment)
         return
       case 'send': {
         if (action.to === 'po') {
@@ -387,22 +387,26 @@ export class Dispatcher {
       (t) => (t.status !== null && ACTIVE.has(t.status)) || Object.hasOwn(assignments, t.id),
     )
     const busy = new Set(Object.values(assignments).map((a) => a.agent))
-    const idle = this.o.developers.filter((name) => !busy.has(name))
+    // A conversation the human chose to continue isn't ended by a ticket.
+    const kept = this.o.developers.filter((name) => !busy.has(name) && state.openContexts[name]?.kept)
+    const idle = this.o.developers.filter((name) => !busy.has(name) && !kept.includes(name))
     const free: string[] = []
     // Stopped slots come after running ones; the dispatcher starts one when its ticket_approved waits.
     const startable: string[] = []
+    // Last come the ones whose context is still open after a ticket: it is cleared first.
+    const open: string[] = []
     for (const name of idle) {
-      if (await this.o.transport.isUp(name)) free.push(name)
+      if (await this.o.transport.isUp(name)) (state.openContexts[name] ? open : free).push(name)
       else if (this.managed(name) && !this.startFailed.has(name)) startable.push(name)
     }
-    free.push(...startable)
-    // A slot that is idle but not running makes "busy" the wrong reason to give.
-    const noSlot =
-      free.length < idle.length
-        ? this.o.control
-          ? 'no free developer slot could be started'
-          : 'no free developer slot is running'
-        : 'every developer slot is busy'
+    free.push(...startable, ...open)
+    let noSlot = 'every developer slot is busy'
+    if (kept.length > 0) {
+      noSlot = `no developer is free, and you chose to continue the conversation with ${kept.join(' and ')} (press "${CLEAR_BUTTON}" in that chat to end it)`
+    } else if (free.length < idle.length) {
+      // A slot that is idle but not running makes "busy" the wrong reason to give.
+      noSlot = this.o.control ? 'no free developer slot could be started' : 'no free developer slot is running'
+    }
 
     for (const entry of [...state.queue]) {
       const ticket = this.tickets.get(entry.page)
@@ -431,6 +435,7 @@ export class Dispatcher {
       free.splice(free.indexOf(check.agent), 1)
       running.push(ticket)
       this.o.log(`${ref}: started on ${check.agent} in ${worktree}`)
+      await this.closeContext(check.agent, `${ref} is next`, `Context cleared: ${ref} starts now.`)
       this.send(check.agent, {
         type: 'ticket_approved',
         ticket: ref,
@@ -509,27 +514,58 @@ export class Dispatcher {
   // ---- Sessions: start, clear, stop ----
 
   /**
-   * Runs between ticks, every few seconds: delivers events, types /clear where one waits, stops
-   * idle agents and starts stopped agents that their human wrote to.
+   * Runs between ticks, every few seconds: delivers events, types /clear where one waits, sends the
+   * buttons after a ticket, stops idle agents and starts stopped agents that their human wrote to.
    */
   maintain(): Promise<void> {
     return this.serialize(async () => {
       if (!(await this.refreshRunning())) return
       await this.flush()
       if (await this.processClears()) await this.flush()
+      await this.offerButtons()
       await this.stopIdle()
       await this.wake()
       this.o.save(this.state)
     })
   }
 
-  /** An agent asks for its own context to be cleared, because its human sent /clear. */
+  /** An agent asks for its own context to be cleared: its human sent /clear or pressed "Clear context". */
   clearRequest(agent: string): Promise<'accepted' | 'unavailable'> {
     return this.serialize(async () => {
       if (!this.managed(agent)) return 'unavailable'
-      this.requestClear(agent, 'its human sent /clear', true)
+      this.requestClear(agent, 'its human asked for it', { tell: true })
       this.o.save(this.state)
       return 'accepted'
+    })
+  }
+
+  /**
+   * An agent's human pressed "Continue conversation": no ticket ends this conversation any more.
+   * "Clear context" stays on as the only button.
+   */
+  keepRequest(agent: string): Promise<'kept' | 'clearing' | 'unavailable'> {
+    return this.serialize(async () => {
+      if (!this.managed(agent)) return 'unavailable'
+      if (this.state.clears[agent]) return 'clearing'
+      const open = this.state.openContexts[agent]
+      if (open) {
+        open.asked = true
+        open.kept = true
+        this.o.log(`${agent}: its human continues the conversation after ${open.ticket}`)
+      }
+      const idle = this.idleMinutes()
+      try {
+        await this.o.telegram?.tell(
+          agent,
+          `Context kept. Press "${CLEAR_BUTTON}" when you're done with it.` +
+            (idle === null ? '' : ` After ${idle} minutes idle, ${this.display(agent)} saves unfinished work and stops.`),
+          { buttons: [CLEAR_BUTTON] },
+        )
+      } catch (err) {
+        this.o.log(`telling the human through ${agent}'s bot failed: ${message(err)}`)
+      }
+      this.o.save(this.state)
+      return 'kept'
     })
   }
 
@@ -592,50 +628,166 @@ export class Dispatcher {
   }
 
   /**
-   * After Done or Dropped: the owner and the agents it messaged with while it held the ticket
-   * save unfinished work as backlog, then their contexts are cleared. An agent that still works
-   * on another ticket keeps its context. Once the owner's clear is done, the _bmad-output folder
-   * in its own worktree is deleted (D-155). False when the owner gets no clear: the caller then
-   * deletes that folder at once.
+   * After Done or Dropped. The owner saves unfinished work as backlog and keeps its context: its
+   * human gets the buttons to clear it or go on (offerButtons, D-181). The agents it messaged with
+   * while it held the ticket save theirs too, then their contexts are cleared. An agent that still
+   * works on another ticket, or whose own finished ticket's context is open, keeps its context.
    */
-  private clearAfterTicket(ticket: Ticket, assignment: Assignment): boolean {
+  private async afterTicket(ticket: Ticket, assignment: Assignment): Promise<void> {
     const { state } = this
     const ref = ticketRef(ticket)
+    const status = ticket.status ?? 'closed'
     const owner = assignment.agent
     const involved = (state.involved[ticket.id] ?? []).filter((agent) => agent !== owner)
     delete state.involved[ticket.id]
-    if (!this.o.control) return false
-    let ownerCleared = false
     const owners = new Set(Object.values(state.assignments).map((a) => a.agent))
     const onOtherTickets = new Set(Object.values(state.involved).flat())
-    const status = ticket.status ?? 'closed'
-    for (const agent of [owner, ...involved]) {
-      if (!this.managed(agent) || !(this.running.has(agent) || this.starting.has(agent))) continue
-      if (agent !== owner && (owners.has(agent) || onOtherTickets.has(agent))) {
+    for (const agent of involved) {
+      if (!this.live(agent)) continue
+      if (owners.has(agent) || onOtherTickets.has(agent) || state.openContexts[agent]) {
         this.o.log(`${ref}: ${agent} still works on another ticket, so its context stays`)
         continue
       }
-      const why =
-        agent === owner
-          ? `${ref} is ${status}.`
-          : `${ref} is ${status}. You worked with ${this.display(owner)} on it, so your context is cleared too.`
-      this.send(agent, {
-        type: 'prepare_clear',
-        ticket: ref,
-        text:
-          `${why} Before that, add each piece of unfinished work from this conversation that isn't on the board yet, ` +
-          `about ${ref} or anything else, with add_backlog. Don't start new work and don't ask your human. ` +
-          'The dispatcher clears your context once this turn ends.',
-        meta: { page: ticket.id },
-      })
-      this.requestClear(agent, `${ref} is ${status}`, false, agent === owner)
-      if (agent === owner) ownerCleared = true
+      this.prepareClear(
+        agent,
+        ref,
+        ticket.id,
+        `${ref} is ${status}. You worked with ${this.display(owner)} on it, so your context is cleared too.`,
+      )
+      this.requestClear(agent, `${ref} is ${status}`)
     }
-    return ownerCleared
+
+    const clear = state.clears[owner]
+    if (clear) {
+      // Its human sent /clear before the dispatcher saw that the ticket is closed.
+      clear.cleanOutput = true
+      return
+    }
+    if (!this.live(owner) || this.untouched(owner)) {
+      // Nothing to keep, so what the ticket left behind goes at once (D-155).
+      await this.cleanAgentOutput(owner)
+      return
+    }
+    this.send(owner, {
+      type: 'ticket_closed',
+      ticket: ref,
+      text:
+        `${ref} is ${status}. Add each piece of unfinished work from this conversation that isn't on the board yet, ` +
+        `about ${ref} or anything else, with add_backlog. Don't start new work and don't ask your human. ` +
+        `Your context stays open: once this turn ends, your human gets the buttons "${CLEAR_BUTTON}" and "${KEEP_BUTTON}".`,
+      meta: { page: ticket.id },
+    })
+    state.openContexts[owner] = {
+      ticket: ref,
+      page: ticket.id,
+      status,
+      since: this.now(),
+      savedAt: null,
+      asked: false,
+      kept: false,
+    }
   }
 
-  /** Events queued from now on wait until the clear is done. */
-  private requestClear(agent: string, reason: string, tell = false, cleanOutput = false): void {
+  /** Whether the agent has a session, or is getting one. */
+  private live(agent: string): boolean {
+    return this.managed(agent) && (this.running.has(agent) || this.starting.has(agent))
+  }
+
+  /** Whether the session has had no turn since it started or was cleared, and nothing waits for it. */
+  private untouched(agent: string): boolean {
+    if (this.state.outbox.some((entry) => entry.agent === agent)) return false
+    const activity = this.o.control!.activity(agent)
+    if (activity?.state !== 'started' && activity?.state !== 'cleared') return false
+    return activity.at >= (Date.parse(this.state.lastDelivered[agent] ?? '') || 0)
+  }
+
+  private prepareClear(agent: string, ticket: string, page: string, why: string): void {
+    this.send(agent, {
+      type: 'prepare_clear',
+      ticket,
+      text:
+        `${why} Before that, add each piece of unfinished work from this conversation that isn't on the board yet, ` +
+        `about ${ticket} or anything else, with add_backlog. Don't start new work and don't ask your human. ` +
+        'The dispatcher clears your context once this turn ends.',
+      meta: { page },
+    })
+  }
+
+  /** Sends the buttons for each open context, once the turn that saved unfinished work has ended. */
+  private async offerButtons(): Promise<void> {
+    const { state } = this
+    for (const [agent, open] of Object.entries(state.openContexts)) {
+      if (this.starting.has(agent)) continue
+      if (!this.running.has(agent)) {
+        // Stopped by hand, or gone with the PC: the context is gone too.
+        delete state.openContexts[agent]
+        await this.cleanAgentOutput(agent)
+        if (open.asked) await this.note(agent, `${this.display(agent)} was stopped. Its next conversation starts with a fresh context.`)
+        continue
+      }
+      if (open.asked || state.outbox.some((entry) => entry.agent === agent)) continue
+      if (open.savedAt === null) {
+        const since = Math.max(Date.parse(open.since), Date.parse(state.lastDelivered[agent] ?? '') || 0)
+        if (!this.turnEnded(agent, since)) continue
+        const activity = this.o.control!.activity(agent)
+        if (activity !== null && activity.at > since) open.savedAt = activity.at
+      }
+      const idle = this.idleMinutes()
+      try {
+        await this.o.telegram?.tell(
+          agent,
+          `${open.ticket} is ${open.status}. Clear the context, or continue this conversation? If you press neither, ` +
+            `it is cleared before ${this.display(agent)}'s next ticket${idle === null ? '' : `, or after ${idle} minutes idle`}.`,
+          { buttons: [CLEAR_BUTTON, KEEP_BUTTON] },
+        )
+        open.asked = true
+      } catch (err) {
+        this.quiet(`buttons-${agent}`, `sending the buttons through ${agent}'s bot failed: ${message(err)}`)
+      }
+    }
+  }
+
+  /**
+   * Ends an open context without the human's press: unfinished work since the last save goes to
+   * the board first, then the context is cleared, or the session stopped.
+   */
+  private async closeContext(agent: string, why: string, note: string, stop = false): Promise<void> {
+    const { state } = this
+    const open = state.openContexts[agent]
+    if (!open) return
+    if (!this.running.has(agent)) {
+      delete state.openContexts[agent]
+      await this.cleanAgentOutput(agent)
+      if (open.asked) await this.note(agent, note)
+      return
+    }
+    // prepare_clear asks for the same as a ticket_closed that hasn't gone out yet.
+    state.outbox = state.outbox.filter((entry) => entry.agent !== agent || entry.event.type !== 'ticket_closed')
+    // Without a turn since the save, there is nothing new to save, and no turn to wait for.
+    const saved =
+      open.savedAt !== null &&
+      this.o.control!.activity(agent)?.at === open.savedAt &&
+      !state.outbox.some((entry) => entry.agent === agent)
+    if (!saved) this.prepareClear(agent, open.ticket, open.page, `${why}, so your context is cleared.`)
+    this.requestClear(agent, why, {
+      ...(saved ? { after: open.since } : {}),
+      ...(open.asked ? { note } : {}),
+      ...(stop ? { stop } : {}),
+    })
+  }
+
+  /**
+   * Events queued from now on wait until the clear is done. `after` is when a turn must have ended
+   * at the earliest; now, when it isn't given.
+   */
+  private requestClear(
+    agent: string,
+    reason: string,
+    options: { tell?: boolean; note?: string; stop?: boolean; after?: string } = {},
+  ): void {
+    const { tell, note, stop, after } = options
+    const cleanOutput = this.state.openContexts[agent] !== undefined
+    delete this.state.openContexts[agent]
     const existing = this.state.clears[agent]
     if (existing && existing.typedAt === null) {
       existing.holdFrom = this.state.nextId
@@ -647,11 +799,13 @@ export class Dispatcher {
     const clean = cleanOutput || existing?.cleanOutput === true
     this.state.clears[agent] = {
       reason,
-      requestedAt: this.now(),
+      requestedAt: after ?? this.now(),
       holdFrom: this.state.nextId,
       typedAt: null,
-      tell,
+      tell: tell ?? false,
       ...(clean ? { cleanOutput: true } : {}),
+      ...(note ? { note } : {}),
+      ...(stop ? { stop } : {}),
     }
     this.o.log(`${agent}: context to be cleared (${reason})`)
   }
@@ -687,7 +841,7 @@ export class Dispatcher {
       if (this.starting.has(agent)) continue
       if (!this.running.has(agent)) {
         done(agent, `${agent} isn't running, so its next session starts with a fresh context anyway`)
-        if (request.tell) await this.tellCleared(agent)
+        await this.tellCleared(agent, request)
         continue
       }
       const activity = control.activity(agent)
@@ -695,7 +849,7 @@ export class Dispatcher {
         const typedAt = Date.parse(request.typedAt)
         if (activity?.state === 'cleared' && activity.at >= typedAt) {
           done(agent, `${agent}: context cleared (${request.reason})`)
-          if (request.tell) await this.tellCleared(agent)
+          await this.tellCleared(agent, request)
         } else if (now - typedAt > CLEAR_CONFIRM_MS) {
           done(agent, `${agent}: /clear not confirmed`)
           this.alert(
@@ -716,12 +870,21 @@ export class Dispatcher {
       const since = Math.max(Date.parse(request.requestedAt), Date.parse(state.lastDelivered[agent] ?? '') || 0)
       if (activity?.state === 'cleared' && activity.at > since) {
         done(agent, `${agent}: context already cleared (${request.reason})`)
-        if (request.tell) await this.tellCleared(agent)
+        await this.tellCleared(agent, request)
         continue
       }
-      const turnEnded = activity !== null && activity.state !== 'busy' && activity.at > since
-      if (activity?.state === 'busy' || (!turnEnded && now - since < CLEAR_NO_TURN_MS)) continue
-      if (activity !== null && now - activity.at < CLEAR_QUIET_MS) continue
+      if (!this.turnEnded(agent, since)) continue
+      if (request.stop && !state.outbox.some((entry) => entry.agent === agent)) {
+        try {
+          await control.stop(agent)
+          this.running.delete(agent)
+          done(agent, `${agent}: stopped (${request.reason})`)
+          await this.tellCleared(agent, request)
+        } catch (err) {
+          this.quiet(`stop-${agent}`, `stopping ${agent} failed: ${message(err)}`)
+        }
+        continue
+      }
       try {
         await control.clear(agent)
         request.typedAt = this.now()
@@ -735,19 +898,59 @@ export class Dispatcher {
     return finished
   }
 
-  /** Tells the human, through the agent's own bot, that the /clear they sent is done. */
-  private async tellCleared(agent: string): Promise<void> {
+  /**
+   * Whether the agent is idle and a turn ended after `since`, or none started for so long that
+   * none will come.
+   */
+  private turnEnded(agent: string, since: number): boolean {
+    const now = this.clock()
+    const activity = this.o.control!.activity(agent)
+    if (activity === null) return now - since >= CLEAR_NO_TURN_MS
+    if (activity.state === 'busy' || now - activity.at < CLEAR_QUIET_MS) return false
+    return activity.at > since || now - since >= CLEAR_NO_TURN_MS
+  }
+
+  /**
+   * Tells the human, through the agent's own bot, that the clear they asked for is done, or sends
+   * the note of a clear they didn't ask for. Both take the buttons away.
+   */
+  private async tellCleared(agent: string, request: ClearRequest): Promise<void> {
+    if (!request.tell) {
+      if (request.note) await this.note(agent, request.note)
+      return
+    }
     try {
-      await this.o.telegram?.tell(agent, `Context cleared. ${this.display(agent)} starts fresh from your next message.`)
+      await this.o.telegram?.tell(agent, `Context cleared. ${this.display(agent)} starts fresh from your next message.`, { buttons: [] })
     } catch (err) {
       this.o.log(`telling the human through ${agent}'s bot failed: ${message(err)}`)
     }
   }
 
-  /** Stops agents idle for idleStopMs. Never a ticket's owner, or an agent with work waiting. */
+  /** Tells the human without a sound why the buttons are gone, and takes them away. */
+  private async note(agent: string, text: string): Promise<void> {
+    try {
+      await this.o.telegram?.tell(agent, text, { buttons: [], silent: true })
+    } catch (err) {
+      this.o.log(`telling the human through ${agent}'s bot failed: ${message(err)}`)
+    }
+  }
+
+  private idleLimit(): number {
+    return this.o.idleStopMs ?? 60 * 60_000
+  }
+
+  /** After how many minutes idle an agent is stopped; null when it never is. */
+  private idleMinutes(): number | null {
+    return this.idleLimit() > 0 ? Math.round(this.idleLimit() / 60_000) : null
+  }
+
+  /**
+   * Stops agents idle for idleStopMs. Never a ticket's owner, or an agent with work waiting. An
+   * agent whose context is open after a ticket first saves what the conversation left unfinished.
+   */
   private async stopIdle(): Promise<void> {
     const control = this.o.control!
-    const limit = this.o.idleStopMs ?? 60 * 60_000
+    const limit = this.idleLimit()
     if (limit <= 0) return
     const owners = new Set(Object.values(this.state.assignments).map((a) => a.agent))
     const now = this.clock()
@@ -758,6 +961,16 @@ export class Dispatcher {
       if (!activity || activity.state === 'busy') continue
       const since = Math.max(activity.at, Date.parse(this.state.lastDelivered[agent] ?? '') || 0)
       if (now - since < limit) continue
+      if (this.state.openContexts[agent]) {
+        const minutes = Math.round((now - since) / 60_000)
+        await this.closeContext(
+          agent,
+          `you were idle for ${minutes} minutes`,
+          `${this.display(agent)} was idle for ${minutes} minutes and stopped. Its next conversation starts with a fresh context.`,
+          true,
+        )
+        continue
+      }
       try {
         await control.stop(agent)
         this.running.delete(agent)
@@ -770,7 +983,7 @@ export class Dispatcher {
 
   /**
    * Looks at stopped agents' bots. A message from the human starts the agent, whose Telegram
-   * plugin then receives it. A lone /clear needs no session: it is answered and dropped.
+   * plugin then receives it. /clear or a button alone needs no session: it is answered and dropped.
    */
   private async wake(): Promise<void> {
     const telegram = this.o.telegram
@@ -785,9 +998,11 @@ export class Dispatcher {
           await telegram.confirm(agent, pending.lastId)
           continue
         }
-        if (pending.onlyClear) {
+        if (pending.onlyContext) {
           await telegram.confirm(agent, pending.lastId)
-          await telegram.tell(agent, `${this.display(agent)} isn't running, so its next conversation starts with a fresh context anyway.`)
+          await telegram.tell(agent, `${this.display(agent)} isn't running, so its next conversation starts with a fresh context anyway.`, {
+            buttons: [],
+          })
           continue
         }
         if (this.wakeTold.get(agent) !== pending.lastId) {

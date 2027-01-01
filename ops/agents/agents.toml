@@ -19,6 +19,10 @@
 #   model    optional: the Claude model the session runs, passed as `claude --model`. An alias
 #            ("opus", "sonnet", "haiku", "fable") or a full model id such as "claude-sonnet-5-5".
 #            Without it, Claude Code's default model runs (Opus on the Pro plan).
+#   permission_mode
+#            optional: "default" (every step outside the allow list asks the human in Telegram) or
+#            "auto" (Claude Code's safety check decides, and only the steps in the README's
+#            "Permissions" section ask the human). Without it, "default" (D-178).
 #   notion   optional, default false. true gives the agent the Notion tools, acting as the
 #            "PMJ agents" integration, once NOTION_TOKEN is in ~/.config/pmj-agents/.env.
 #            Agents read the Decisions database and the Knowledge pages with them (D-144).
@@ -97,6 +101,8 @@ name = "amelia-1"
 display = "Amelia 1"
 skill = "bmad-agent-dev"
 model = "opus"
+# The first agent in auto mode. The others follow once one of its tickets has gone well (PMJ-76).
+permission_mode = "auto"
 port = 8811
 role = "Developer: implements approved agent tickets."
 notion = true
