@@ -95,6 +95,7 @@ class FakeRepo:
     def __init__(self) -> None:
         self.profiles: list[SearchProfile] = []
         self.crash_text: str | None = None
+        self.job = JOB
 
     async def search(
         self, profile: SearchProfile, query_vector: Sequence[float] | None
@@ -105,7 +106,7 @@ class FakeRepo:
         return [CANDIDATE] * (profile.limit or 0)
 
     async def get(self, job_id: UUID) -> Job | None:
-        return JOB if job_id == JOB_ID else None
+        return self.job if job_id == JOB_ID else None
 
 
 @pytest.fixture

@@ -13,7 +13,7 @@ from mcp.server import MCPServer
 from mcp_types import CallToolResult, Tool
 from starlette.datastructures import State
 
-from core.models import SearchProfile
+from core.models import SearchProfile, WorkMode
 from mcp_server.server import CRASHED, JOB_GONE, NEXT_STEP, RULES, UNAVAILABLE, create_mcp_server
 from repositories.jobs import JobsRepo
 from services.search import SearchService
@@ -71,6 +71,21 @@ async def test_rules_are_in_the_instructions_and_descriptions(client: OneShotCli
         assert RULES in (tool.description or "")
 
 
+def test_rule_for_a_job_whose_country_is_not_confirmed() -> None:
+    [rule] = [line for line in RULES.splitlines() if "`country_check_needed`" in line]
+    assert "`country_check_needed` true, call `get_job`" in rule
+    assert "If the user may work in that country, show the job as usual." in rule
+    assert "If it is another country, drop the job." in rule
+    assert "If you can't tell, show the job and say that its country isn't confirmed." in rule
+
+
+def test_rule_for_a_remote_job_that_does_not_say_from_where() -> None:
+    assert (
+        "\n5. For each job with `remote_check_needed` true, call `get_job`. Drop the job unless "
+        "the posting explicitly says it is open to the user's country of residence.\n"
+    ) in RULES
+
+
 async def test_search_arguments_are_the_described_profile_fields(client: OneShotClient) -> None:
     schema = (await client.tools())[0].input_schema
     assert list(schema["properties"]) == [f.name for f in dataclasses.fields(SearchProfile)]
@@ -88,6 +103,7 @@ async def test_search_returns_at_most_limit_candidates_and_the_next_step(
     assert set(body) == {"candidates", "next_step"}
     assert len(body["candidates"]) == 3
     assert body["candidates"][0]["job_id"] == str(JOB_ID)
+    assert all(job["country_check_needed"] is False for job in body["candidates"])
     assert body["next_step"] == NEXT_STEP
     assert RULES in NEXT_STEP
 
@@ -181,6 +197,29 @@ async def test_get_job(client: OneShotClient) -> None:
     result = await client.call_tool("get_job", {"job_id": str(JOB_ID)})
     assert not result.is_error
     assert json.loads(text_of(result)) == RECORD
+
+
+@pytest.mark.parametrize(
+    ("work_mode", "country_codes", "marked"),
+    [
+        ("onsite", (), True),
+        ("hybrid", (), True),
+        ("remote", (), False),
+        ("onsite", ("DE",), False),
+        ("hybrid", ("DE",), False),
+        ("remote", ("DE",), False),
+    ],
+)
+async def test_get_job_marks_a_job_whose_country_is_not_confirmed(
+    client: OneShotClient,
+    repo: FakeRepo,
+    work_mode: WorkMode,
+    country_codes: tuple[str, ...],
+    marked: bool,
+) -> None:
+    repo.job = dataclasses.replace(repo.job, work_mode=work_mode, country_codes=country_codes)
+    record = json.loads(text_of(await client.call_tool("get_job", {"job_id": str(JOB_ID)})))
+    assert record["country_check_needed"] is marked
 
 
 async def test_get_job_that_is_gone(client: OneShotClient) -> None:
