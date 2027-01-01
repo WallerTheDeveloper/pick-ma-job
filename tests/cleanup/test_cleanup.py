@@ -1,6 +1,8 @@
 """`CleanupService` against a real database, with fake board APIs."""
 
 import asyncio
+from datetime import timedelta
+from typing import Any
 
 import asyncpg
 import httpx
@@ -14,7 +16,7 @@ from services.pipeline import RunRefused
 from sources.http import SourceClient
 from sources.robots import RobotsClient
 from tests.cleanup.conftest import Cleanup
-from tests.pipeline.conftest import Pipeline, ashby_job, greenhouse_job
+from tests.pipeline.conftest import OUTAGES, Pipeline, ashby_job, greenhouse_job
 
 
 async def last_cleanup(pipeline: Pipeline) -> PipelineRun:
@@ -86,12 +88,12 @@ async def test_failed_board_keeps_its_jobs(
 
 
 async def test_updates_the_board_health(pipeline: Pipeline, cleanup: Cleanup) -> None:
-    await pipeline.add_board("acme", 500)
+    await pipeline.add_board("acme", 404)
     await cleanup()
     await cleanup()
     board = await pipeline.board("acme")
     assert (board.consecutive_failures, board.status) == (2, "active")
-    assert (board.last_http_status, board.last_success_at) == (500, None)
+    assert (board.last_http_status, board.last_success_at) == (404, None)
 
     pipeline.apis.boards["acme"] = []
     await cleanup()
@@ -99,13 +101,76 @@ async def test_updates_the_board_health(pipeline: Pipeline, cleanup: Cleanup) ->
     assert (board.consecutive_failures, board.last_http_status) == (0, 200)
     assert board.last_fetch_at == board.last_success_at is not None
 
-    pipeline.apis.boards["acme"] = 500
+    pipeline.apis.boards["acme"] = 404
     for _ in range(3):
         await cleanup()
     assert (await pipeline.board("acme")).status == "unverified"
     pipeline.apis.fetched.clear()
     await cleanup()
     assert pipeline.apis.fetched == []
+
+
+@pytest.mark.parametrize(("robots", "answer", "http_status"), OUTAGES)
+async def test_outage_does_not_count_against_the_board(
+    pipeline: Pipeline,
+    cleanup: Cleanup,
+    robots: httpx.Response,
+    answer: Any,
+    http_status: int | None,
+) -> None:
+    await pipeline.add_board("acme", 404)
+    await cleanup()
+    before = await pipeline.board("acme")
+    assert before.consecutive_failures == 1
+    pipeline.apis.boards["acme"] = answer
+    pipeline.apis.robots = robots
+    for _ in range(3):
+        counts = await cleanup()
+        assert (counts.boards_ok, counts.boards_failed) == (0, 1)
+    board = await pipeline.board("acme")
+    assert (board.consecutive_failures, board.status) == (1, "active")
+    assert board.last_http_status == http_status
+    assert board.last_fetch_at > before.last_fetch_at
+
+
+@pytest.mark.parametrize("answer", [404, [{"id": "x"}]], ids=["404", "unreadable"])
+async def test_third_other_failure_in_a_row_unverifies(
+    pipeline: Pipeline, cleanup: Cleanup, answer: Any
+) -> None:
+    await pipeline.add_board("acme", answer)
+    for failures, status in ((1, "active"), (2, "active"), (3, "unverified")):
+        assert (await cleanup()).boards_failed == 1
+        board = await pipeline.board("acme")
+        assert (board.consecutive_failures, board.status) == (failures, status)
+
+
+async def test_unverified_board_is_retried_after_a_week(
+    pipeline: Pipeline, cleanup: Cleanup
+) -> None:
+    for slug, fetched_ago in (
+        ("due", timedelta(days=7)),
+        ("recent", timedelta(days=7) - timedelta(minutes=5)),
+    ):
+        await pipeline.add_board(slug, [])
+        await pipeline.unverify(slug, fetched_ago)
+    recent = await pipeline.board("recent")
+    await cleanup()
+    assert pipeline.apis.fetched == ["due"]
+    board = await pipeline.board("due")
+    assert (board.status, board.consecutive_failures) == ("active", 0)
+    assert await pipeline.board("recent") == recent
+
+
+@pytest.mark.parametrize("answer", [404, 500])
+async def test_retried_board_that_fails_stays_unverified(
+    pipeline: Pipeline, cleanup: Cleanup, answer: int
+) -> None:
+    await pipeline.add_board("acme", answer)
+    await pipeline.unverify("acme", timedelta(days=8))
+    assert (await cleanup()).boards_failed == 1
+    assert (await pipeline.board("acme")).status == "unverified"
+    await cleanup()
+    assert pipeline.apis.fetched.count("acme") == (4 if answer == 500 else 1)  # with its retries
 
 
 async def test_greenhouse_is_fetched_without_descriptions(
@@ -213,7 +278,7 @@ async def test_second_cleanup_is_refused_and_does_nothing(
     await pipeline.add_board("beta", [])
     await pipeline.run()
     await make_old(pipeline, "Engineer 1")
-    pipeline.apis.boards |= {"acme": [ashby_job(1)], "beta": 500}
+    pipeline.apis.boards |= {"acme": [ashby_job(1)], "beta": 404}
     fetching, go_on = asyncio.Event(), asyncio.Event()
     fetch = cleanup_module._fetch
 

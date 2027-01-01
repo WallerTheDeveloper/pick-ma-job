@@ -20,11 +20,17 @@ FORBIDDEN_HOSTS = frozenset({"jobs.ashbyhq.com"})
 
 
 class FetchFailed(Exception):
-    """A request gave no usable answer; `http_status` is None if none arrived."""
+    """A request gave no usable answer; `http_status` is None if none arrived.
 
-    def __init__(self, message: str, http_status: int | None = None) -> None:
+    `outage` is True if the cause lies with the whole site or our network, not with the URL.
+    """
+
+    def __init__(
+        self, message: str, http_status: int | None = None, *, outage: bool = False
+    ) -> None:
         super().__init__(message)
         self.http_status = http_status
+        self.outage = outage
 
 
 class SourceClient:

@@ -2,6 +2,7 @@
 
 import asyncio
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import asyncpg
 import httpx
@@ -16,6 +17,7 @@ from services.pipeline import RunRefused
 from sources.robots import RobotsClient
 from tests.pipeline.conftest import (
     ENGLISH,
+    OUTAGES,
     Pipeline,
     ashby_job,
     ashby_url,
@@ -113,14 +115,14 @@ async def test_failed_board_keeps_its_jobs(pipeline: Pipeline) -> None:
     await pipeline.add_board("acme", [ashby_job(1)])
     await pipeline.add_board("beta", [ashby_job(2)])
     await pipeline.run()
-    pipeline.apis.boards["acme"] = 500
+    pipeline.apis.boards["acme"] = 404
     for failures, status in ((1, "active"), (2, "active"), (3, "unverified")):
         counts = await pipeline.run()
         assert (counts.boards_ok, counts.boards_failed, counts.fetched) == (1, 1, 1)
         assert counts.removed == NO_REMOVALS
         board = await pipeline.board("acme")
         assert (board.consecutive_failures, board.status) == (failures, status)
-        assert board.last_http_status == 500
+        assert board.last_http_status == 404
     pipeline.apis.fetched.clear()
     await pipeline.run()
     assert pipeline.apis.fetched == ["beta"]
@@ -128,13 +130,66 @@ async def test_failed_board_keeps_its_jobs(pipeline: Pipeline) -> None:
 
 
 async def test_success_resets_the_failures(pipeline: Pipeline) -> None:
-    await pipeline.add_board("acme", httpx.ConnectError("no route"))
+    await pipeline.add_board("acme", 404)
     await pipeline.run()
     board = await pipeline.board("acme")
-    assert (board.consecutive_failures, board.last_http_status) == (1, None)
+    assert (board.consecutive_failures, board.last_http_status) == (1, 404)
     pipeline.apis.boards["acme"] = []
     await pipeline.run()
     assert (await pipeline.board("acme")).consecutive_failures == 0
+
+
+@pytest.mark.parametrize(("robots", "answer", "http_status"), OUTAGES)
+async def test_outage_does_not_count_against_the_board(
+    pipeline: Pipeline, robots: httpx.Response, answer: Any, http_status: int | None
+) -> None:
+    await pipeline.add_board("acme", 404)
+    await pipeline.run()
+    before = await pipeline.board("acme")
+    assert before.consecutive_failures == 1
+    pipeline.apis.boards["acme"] = answer
+    pipeline.apis.robots = robots
+    for _ in range(3):
+        counts = await pipeline.run()
+        assert (counts.boards_ok, counts.boards_failed) == (0, 1)
+    board = await pipeline.board("acme")
+    assert (board.consecutive_failures, board.status) == (1, "active")
+    assert board.last_http_status == http_status
+    assert board.last_fetch_at > before.last_fetch_at
+
+
+@pytest.mark.parametrize("answer", [404, [{"id": "x"}]], ids=["404", "unreadable"])
+async def test_third_other_failure_in_a_row_unverifies(pipeline: Pipeline, answer: Any) -> None:
+    await pipeline.add_board("acme", answer)
+    for failures, status in ((1, "active"), (2, "active"), (3, "unverified")):
+        assert (await pipeline.run()).boards_failed == 1
+        board = await pipeline.board("acme")
+        assert (board.consecutive_failures, board.status) == (failures, status)
+
+
+async def test_unverified_board_is_retried_after_a_week(pipeline: Pipeline) -> None:
+    for slug, fetched_ago in (
+        ("due", timedelta(days=7)),
+        ("recent", timedelta(days=7) - timedelta(minutes=5)),
+    ):
+        await pipeline.add_board(slug, [])
+        await pipeline.unverify(slug, fetched_ago)
+    recent = await pipeline.board("recent")
+    await pipeline.run()
+    assert pipeline.apis.fetched == ["due"]
+    board = await pipeline.board("due")
+    assert (board.status, board.consecutive_failures) == ("active", 0)
+    assert await pipeline.board("recent") == recent
+
+
+@pytest.mark.parametrize("answer", [404, 500])
+async def test_retried_board_that_fails_stays_unverified(pipeline: Pipeline, answer: int) -> None:
+    await pipeline.add_board("acme", answer)
+    await pipeline.unverify("acme", timedelta(days=8))
+    assert (await pipeline.run()).boards_failed == 1
+    assert (await pipeline.board("acme")).status == "unverified"
+    await pipeline.run()
+    assert pipeline.apis.fetched.count("acme") == (4 if answer == 500 else 1)  # with its retries
 
 
 async def test_gone_job_is_removed(pipeline: Pipeline) -> None:

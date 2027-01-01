@@ -32,5 +32,5 @@ async def cleanup(pipeline: Pipeline, database_url: str) -> AsyncIterator[Cleanu
         asyncpg.create_pool(database_url, min_size=1, max_size=2) as pool,
         SourceClient(USER_AGENT, 1.0, clock=clock, sleep=clock.sleep) as http,
     ):
-        client = RobotsClient(http, USER_AGENT)
-        yield lambda: CleanupService(pool, client, stale_days=60).run()
+        # A client per cleanup, as in production: it keeps what it read in robots.txt.
+        yield lambda: CleanupService(pool, RobotsClient(http, USER_AGENT), stale_days=60).run()

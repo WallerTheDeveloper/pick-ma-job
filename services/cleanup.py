@@ -13,7 +13,13 @@ from core.models import FetchResult
 from repositories.boards import Board, BoardsRepo
 from repositories.jobs import JobsRepo
 from repositories.runs import RunsRepo
-from services.pipeline import ABANDONED, FAILURE_LIMIT, PROGRESS_EVERY, RunRefused
+from services.pipeline import (
+    ABANDONED,
+    PROGRESS_EVERY,
+    UNVERIFIED_RETRY_AFTER,
+    RunRefused,
+    record_failed_fetch,
+)
 from sources import ashby, greenhouse
 from sources.robots import RobotsClient
 
@@ -103,7 +109,7 @@ class CleanupService:
             logger.exception("Storing the outcome of run %d failed", run_id)
 
     async def _remove_dead(self, counts: CleanupCounts) -> None:
-        boards = await self._boards.list_active()
+        boards = await self._boards.list_due(UNVERIFIED_RETRY_AFTER)
         logger.info("Fetching %d boards", len(boards))
         for done, board in enumerate(boards, start=1):
             await self._clean_board(board, counts)
@@ -134,7 +140,7 @@ class CleanupService:
         stored = await self._jobs.stored_postings(board.id)
         result = await _fetch(self._client, board)
         if not result.ok:
-            await self._boards.record_failure(board.id, result.http_status, FAILURE_LIMIT)
+            await record_failed_fetch(self._boards, result)
             counts.boards_failed += 1
             return
         listed = {job.external_id for job in result.jobs if job.is_listed}

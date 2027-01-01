@@ -22,7 +22,8 @@ from sources.robots import RobotsClient
 
 logger = logging.getLogger(__name__)
 
-FAILURE_LIMIT = 3  # failed fetches in a row until a board is no longer fetched
+FAILURE_LIMIT = 3  # failed fetches in a row until a board is unverified
+UNVERIFIED_RETRY_AFTER = timedelta(days=7)  # since an unverified board's last fetch
 EMBED_PAGE_SIZE = 64  # jobs whose embeddings are stored together
 PROGRESS_EVERY = 100  # boards
 ALREADY_RUNNING = "a manual run is already in progress"
@@ -202,7 +203,7 @@ class PipelineService:
 
     async def _ingest(self, now: datetime, counts: RunCounts) -> list[int]:
         """Fetch and store board by board; return the IDs of the boards that worked."""
-        boards = await self._boards.list_active()
+        boards = await self._boards.list_due(UNVERIFIED_RETRY_AFTER)
         logger.info("Fetching %d boards", len(boards))
         ok_board_ids: list[int] = []
         async with self._open_ingestion() as ingestion:
@@ -235,7 +236,7 @@ class PipelineService:
                 else:
                     counts.add_board(stored)
                     return True
-            await self._boards.record_failure(board.id, result.http_status, FAILURE_LIMIT)
+            await record_failed_fetch(self._boards, result)
             counts.boards_failed += 1
             return False
 
@@ -330,6 +331,14 @@ class PipelineService:
             counts.embedded += len(page)
             logger.info("Embedded %d jobs", counts.embedded)
             page = await self._jobs.list_without_embedding(EMBED_PAGE_SIZE, after=page[-1].id)
+
+
+async def record_failed_fetch(boards: BoardsRepo, result: FetchResult) -> None:
+    """Record that a board's fetch failed, or that its data could not be stored."""
+    if result.outage:
+        await boards.record_outage(result.board_id, result.http_status)
+    else:
+        await boards.record_failure(result.board_id, result.http_status, FAILURE_LIMIT)
 
 
 async def _fetch(client: RobotsClient, board: Board) -> FetchResult:

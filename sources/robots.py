@@ -35,12 +35,18 @@ class RobotsClient:
         try:
             rules = await self._rules_for(httpx.URL(url))
             if not rules.can_fetch(url, self._product):
-                raise FetchFailed(f"robots.txt disallows {url}")
+                raise FetchFailed(f"robots.txt disallows {url}", outage=True)
             response = await self._http.get(url)
         except (httpx.HTTPError, httpx.InvalidURL) as error:
-            raise FetchFailed(f"{type(error).__name__}: {error}") from error
+            # The other errors are about the URL or the answer's encoding.
+            outage = isinstance(error, httpx.TransportError)
+            raise FetchFailed(f"{type(error).__name__}: {error}", outage=outage) from error
         if response.status_code != 200:
-            raise FetchFailed(f"HTTP {response.status_code} from {url}", response.status_code)
+            raise FetchFailed(
+                f"HTTP {response.status_code} from {url}",
+                response.status_code,
+                outage=response.status_code == 429 or response.is_server_error,
+            )
         try:
             return response.json()
         except (ValueError, RecursionError) as error:
@@ -99,7 +105,7 @@ async def fetch_board(
             ) from error
     except FetchFailed as error:
         logger.warning("Fetching board %d failed: %s", board_id, error)
-        return FetchResult(board_id, False, error.http_status, [], str(error))
+        return FetchResult(board_id, False, error.http_status, [], str(error), error.outage)
     return FetchResult(board_id, True, 200, jobs, None)
 
 
