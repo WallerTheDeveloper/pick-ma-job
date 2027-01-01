@@ -33,6 +33,7 @@ def new_job(board: Board) -> NewJob:
         source_posted_at=board.created_at - 3 * DAY,
         description_short="Build things.",
         content_hash="hash-1",
+        rules_version=1,
     )
 
 
@@ -109,6 +110,22 @@ async def test_upsert_unchanged_content(conn: asyncpg.Connection, new_job: NewJo
     assert await conn.fetchval("SELECT count(*) FROM jobs") == 1
 
 
+async def test_upsert_by_new_rules(conn: asyncpg.Connection, new_job: NewJob) -> None:
+    repo = JobsRepo(conn)
+    job_id = await repo.upsert(new_job)
+    before = await embed_and_backdate(conn, job_id)
+    reread = replace(new_job, country_codes=("DE",), rules_version=2)
+    await repo.upsert(reread)
+    after = await stored(conn, job_id)
+    assert (after.country_codes, after.rules_version) == (("DE",), 2)
+    assert after.updated_at == before.updated_at
+    assert await embedding(conn, job_id) is not None
+    # The embedding is made from the shortened description
+    await repo.upsert(replace(reread, description_short="Build", rules_version=3))
+    assert (await stored(conn, job_id)).updated_at == before.updated_at + DAY
+    assert await embedding(conn, job_id) is None
+
+
 async def test_upsert_changed_content(
     conn: asyncpg.Connection, new_job: NewJob, board: Board
 ) -> None:
@@ -134,6 +151,7 @@ async def test_upsert_changed_content(
         source_posted_at=board.created_at - 5 * DAY,
         description_short="Analyse things.",
         content_hash="hash-2",
+        rules_version=2,
     )
     assert await repo.upsert(changed) == job_id
     assert await stored(conn, job_id) == Job(
@@ -200,10 +218,11 @@ async def test_stored_postings(
     repo = JobsRepo(conn)
     now = await conn.fetchval("SELECT now()")
     await repo.upsert(new_job)
-    await repo.upsert(replace(new_job, external_id="43", content_hash="hash-2"))
+    unversioned = replace(new_job, external_id="43", content_hash="hash-2", rules_version=None)
+    await repo.upsert(unversioned)
     assert await repo.stored_postings(board.id) == {
-        "42": StoredPosting("hash-1", now),
-        "43": StoredPosting("hash-2", now),
+        "42": StoredPosting("hash-1", now, 1),
+        "43": StoredPosting("hash-2", now, None),
     }
     assert await repo.stored_postings(other_board.id) == {}
 

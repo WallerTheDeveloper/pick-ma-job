@@ -32,6 +32,7 @@ class NewJob:
     source_posted_at: datetime | None
     description_short: str  # at most 4,000 characters
     content_hash: str
+    rules_version: int | None = None  # of the checks it passed; None = not recorded
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -47,10 +48,11 @@ class Job(NewJob):
 
 @dataclass(frozen=True, slots=True)
 class StoredPosting:
-    """What tells whether a stored job has changed at its source."""
+    """What tells whether a stored job must be checked again."""
 
     content_hash: str
     first_seen_at: datetime
+    rules_version: int | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,17 +94,19 @@ class JobsRepo:
     async def upsert(self, job: NewJob) -> UUID:
         """Store a job seen just now and return its ID, which never changes.
 
-        A new `content_hash` moves `updated_at` and clears the embedding, so the
-        job is embedded again.
+        A new `content_hash` or `description_short` moves `updated_at` and clears the
+        embedding, so the job is embedded again.
         """
         return await self._db.fetchval(
             """
             INSERT INTO jobs (
                 board_id, external_id, url, apply_url, title, title_norm, company_name,
                 company_name_norm, location_text, work_mode, country_codes, remote_countries,
-                employment_type, language, source_posted_at, description_short, content_hash
+                employment_type, language, source_posted_at, description_short, content_hash,
+                rules_version
             )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,
+                    $18)
             ON CONFLICT (board_id, external_id) DO UPDATE SET
                 url = EXCLUDED.url,
                 apply_url = EXCLUDED.apply_url,
@@ -119,10 +123,13 @@ class JobsRepo:
                 source_posted_at = EXCLUDED.source_posted_at,
                 description_short = EXCLUDED.description_short,
                 content_hash = EXCLUDED.content_hash,
+                rules_version = EXCLUDED.rules_version,
                 last_seen_at = now(),
                 embedding = CASE WHEN jobs.content_hash = EXCLUDED.content_hash
+                                  AND jobs.description_short = EXCLUDED.description_short
                                  THEN jobs.embedding END,
                 updated_at = CASE WHEN jobs.content_hash = EXCLUDED.content_hash
+                                   AND jobs.description_short = EXCLUDED.description_short
                                   THEN jobs.updated_at ELSE now() END
             RETURNING id
             """,
@@ -143,6 +150,7 @@ class JobsRepo:
             job.source_posted_at,
             job.description_short,
             job.content_hash,
+            job.rules_version,
         )
 
     async def get(self, job_id: UUID) -> Job | None:
@@ -152,7 +160,7 @@ class JobsRepo:
             SELECT id, board_id, external_id, url, apply_url, title, title_norm, company_name,
                    company_name_norm, location_text, work_mode, country_codes, remote_countries,
                    employment_type, language, source_posted_at, first_seen_at, last_seen_at,
-                   effective_posted_at, description_short, content_hash, updated_at
+                   effective_posted_at, description_short, content_hash, rules_version, updated_at
             FROM jobs
             WHERE id = $1
             """,
@@ -198,11 +206,17 @@ class JobsRepo:
     async def stored_postings(self, board_id: int) -> dict[str, StoredPosting]:
         """Return the board's stored jobs by external ID."""
         rows = await self._db.fetch(
-            "SELECT external_id, content_hash, first_seen_at FROM jobs WHERE board_id = $1",
+            """
+            SELECT external_id, content_hash, first_seen_at, rules_version
+            FROM jobs
+            WHERE board_id = $1
+            """,
             board_id,
         )
         return {
-            row["external_id"]: StoredPosting(row["content_hash"], row["first_seen_at"])
+            row["external_id"]: StoredPosting(
+                row["content_hash"], row["first_seen_at"], row["rules_version"]
+            )
             for row in rows
         }
 

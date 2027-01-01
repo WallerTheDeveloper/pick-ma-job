@@ -7,6 +7,7 @@ import asyncpg
 import httpx
 import pytest
 
+from core.checks import RULES_VERSION
 from core.embedding import passage_text
 from core.models import FetchResult
 from repositories.runs import RunsRepo
@@ -265,6 +266,69 @@ async def test_changed_date_lifts_a_rejection(pipeline: Pipeline) -> None:
     assert (await pipeline.run()).skipped == 1
     pipeline.apis.boards["acme"] = [ashby_job(1, publishedAt=days_ago(1))]
     assert (await pipeline.run()).added == 1
+
+
+async def test_edit_under_the_same_date_lifts_a_rejection(pipeline: Pipeline) -> None:
+    posted = days_ago(3)
+    await pipeline.add_board("acme", [ashby_job(1, title="Freelance Cook", publishedAt=posted)])
+    assert (await pipeline.run()).rejected == {"freelance": 1}
+    assert (await pipeline.run()).skipped == 1
+    pipeline.apis.boards["acme"] = [ashby_job(1, title="Cook", publishedAt=posted)]
+    assert (await pipeline.run()).added == 1
+    assert await pipeline.titles() == ["Cook"]
+    assert await pipeline.rejections() == {}
+
+
+@pytest.mark.parametrize("cause", ["new rules", "rows from before versions"])
+async def test_every_job_is_checked_again_once(
+    pipeline: Pipeline, monkeypatch: pytest.MonkeyPatch, cause: str
+) -> None:
+    posted = days_ago(3)
+    await pipeline.add_board(
+        "acme",
+        [
+            ashby_job(1),
+            ashby_job(2, publishedAt=posted),
+            ashby_job(3, title="Freelance Cook", publishedAt=posted),
+        ],
+    )
+    await pipeline.run()
+    before = await pipeline.jobs()
+    # As if the old rules had misread one job and wrongly rejected another
+    await pipeline.pool.execute(
+        "UPDATE jobs SET country_codes = '{FR}' WHERE title = 'Engineer 1'"
+    )
+    await pipeline.pool.execute(
+        """
+        WITH gone AS (DELETE FROM jobs WHERE title = 'Engineer 2' RETURNING *)
+        INSERT INTO ingest_rejections (board_id, external_id, url, reason, source_updated_at,
+                                       content_hash, rules_version)
+        SELECT board_id, external_id, url, 'country_unknown', source_posted_at,
+               content_hash, rules_version
+        FROM gone
+        """
+    )
+    counts = await pipeline.run()
+    assert (counts.unchanged, counts.skipped) == (1, 2)
+
+    if cause == "new rules":
+        monkeypatch.setattr(pipeline.checker, "rules_version", RULES_VERSION + 1)
+    else:
+        await pipeline.pool.execute("UPDATE jobs SET rules_version = NULL")
+        await pipeline.pool.execute(
+            "UPDATE ingest_rejections SET content_hash = NULL, rules_version = NULL"
+        )
+    counts = await pipeline.run()
+    assert (counts.updated, counts.added, counts.rejected) == (1, 1, {"freelance": 1})
+    assert (counts.unchanged, counts.skipped) == (0, 0)
+    assert counts.embedded == 1  # only the job that was not stored
+    after = await pipeline.jobs()
+    assert [job["country_codes"] for job in after] == [["DE"], ["DE"]]
+    assert after[0]["id"] == before[0]["id"]
+    assert await pipeline.rejections() == {ashby_url(3): "freelance"}
+
+    counts = await pipeline.run()
+    assert (counts.unchanged, counts.skipped) == (2, 1)
 
 
 @pytest.mark.parametrize("text", ["a\0b", "a\ud800b"], ids=["NUL", "lone surrogate"])

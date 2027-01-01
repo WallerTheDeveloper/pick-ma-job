@@ -18,12 +18,19 @@ from lingua import LanguageDetector, LanguageDetectorBuilder
 
 from core.location import LocationParser
 from core.models import RawJob
-from repositories.jobs import EmploymentType, NewJob
+from repositories.jobs import EmploymentType, NewJob, StoredPosting
 from repositories.rejections import Rejection
 
 RejectReason = Literal[
     "unlisted", "freelance", "stale", "duplicate", "language_undetected", "country_unknown"
 ]
+
+# Raise it by 1 with every change that can give an unchanged job another outcome: other values to
+# store, or another answer to whether to store it. That is a change to the checks and values in
+# this file, to `core/location.py` or the place names it reads, to the language detector's version
+# or to the setting `STALE_DAYS`. The next run then checks every job again, stored or rejected. A
+# change to `content_hash` needs no new version: a new hash has the same effect.
+RULES_VERSION = 1
 
 # Whole words; a trailing `*` also matches any ending
 FREELANCE_KEYWORDS = (
@@ -106,6 +113,7 @@ class JobChecker:
         stale_days: int,
         freelance_keywords: Iterable[str] = FREELANCE_KEYWORDS,
     ) -> None:
+        self.rules_version = RULES_VERSION
         self._parser = parser
         self._detector = detector
         self._max_age = timedelta(days=stale_days)
@@ -172,6 +180,7 @@ class JobChecker:
                 source_posted_at=raw.source_posted_at,
                 description_short=_shorten(raw.description),
                 content_hash=content_hash(raw, company_name),
+                rules_version=self.rules_version,
             )
         )
 
@@ -188,15 +197,16 @@ class JobChecker:
     ) -> BoardChecks:
         """Check a board's jobs, except those rejected earlier and unchanged since.
 
-        A duplicate is always checked again, and an unlisted job once it is listed.
+        A duplicate is always checked again, and so is every job after the rules changed.
         `first_seen` and `earlier_rejections` are by external ID. Record each rejection
-        with the job's `source_date`, or the job is checked again next time.
+        with the job's `source_date` and `content_hash` and the checker's `rules_version`,
+        or the job is checked again next time.
         """
         accepted: list[NewJob] = []
         rejected: list[RejectedJob] = []
         skipped = 0
         for raw in raws:
-            if _is_unchanged(raw, earlier_rejections.get(raw.external_id)):
+            if self._still_rejected(raw, company_name, earlier_rejections.get(raw.external_id)):
                 skipped += 1
                 continue
             result = self.check(
@@ -212,6 +222,25 @@ class JobChecker:
             else:
                 rejected.append(RejectedJob(raw, result.reason))
         return BoardChecks(accepted, rejected, skipped)
+
+    def is_current(self, raw: RawJob, company_name: str, stored: StoredPosting) -> bool:
+        """Whether checking the stored job again would change nothing but its dates."""
+        return stored.rules_version == self.rules_version and stored.content_hash == content_hash(
+            raw, company_name
+        )
+
+    def _still_rejected(self, raw: RawJob, company_name: str, earlier: Rejection | None) -> bool:
+        """Whether the earlier rejection is known to still hold, so that the job can be skipped."""
+        if earlier is None or earlier.reason == "duplicate":  # the other copy may be gone
+            return False
+        date = source_date(raw)
+        return (
+            earlier.rules_version == self.rules_version
+            and date is not None
+            and earlier.source_updated_at == date
+            # Ashby keeps the date when a job is edited or listed
+            and earlier.content_hash == content_hash(raw, company_name)
+        )
 
     def _employment_type(self, raw: RawJob) -> EmploymentType:
         if raw.employment_type is not None:
@@ -256,16 +285,6 @@ def content_hash(raw: RawJob, company_name: str) -> str:
 def source_date(raw: RawJob) -> datetime | None:
     """The date to record with a rejection, to tell later whether the job has changed."""
     return raw.source_updated_at or raw.source_posted_at
-
-
-def _is_unchanged(raw: RawJob, earlier: Rejection | None) -> bool:
-    """Whether the earlier rejection is known to still hold, so that the job can be skipped."""
-    if earlier is None or earlier.reason == "duplicate":  # the other copy may be gone
-        return False
-    if earlier.reason == "unlisted" and raw.is_listed:  # Ashby keeps the date when listing a job
-        return False
-    date = source_date(raw)
-    return date is not None and earlier.source_updated_at == date
 
 
 def _effective_date(raw: RawJob, first_seen_at: datetime) -> datetime:

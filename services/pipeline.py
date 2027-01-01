@@ -261,7 +261,7 @@ class PipelineService:
                 external_id
                 for external_id, raw in raws.items()
                 if external_id in known
-                and known[external_id].content_hash == content_hash(raw, company_name)
+                and checker.is_current(raw, company_name, known[external_id])
             }
             company_norm = duplicate_key(company_name, "", "").company
             checks = checker.check_board(
@@ -286,7 +286,13 @@ class PipelineService:
             for rejected in checks.rejected:
                 raw = rejected.job
                 await rejections.record(
-                    board.id, raw.external_id, raw.url, rejected.reason, source_date(raw)
+                    board.id,
+                    raw.external_id,
+                    raw.url,
+                    rejected.reason,
+                    source_date(raw),
+                    content_hash(raw, company_name),
+                    checker.rules_version,
                 )
             removed = await jobs.delete(
                 board.id, [rejected.job.external_id for rejected in checks.rejected]

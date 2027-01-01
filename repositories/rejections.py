@@ -16,6 +16,8 @@ class Rejection:
     url: str
     reason: str
     source_updated_at: datetime | None
+    content_hash: str | None  # None = not recorded, as for the next one
+    rules_version: int | None
     rejected_at: datetime
 
 
@@ -32,16 +34,22 @@ class RejectionsRepo:
         url: str,
         reason: str,
         source_updated_at: datetime | None,
+        content_hash: str,
+        rules_version: int,
     ) -> None:
         """Record a rejection made just now, replacing an earlier one of the same posting."""
         await self._db.execute(
             """
-            INSERT INTO ingest_rejections (board_id, external_id, url, reason, source_updated_at)
-            VALUES ($1, $2, $3, $4, $5)
+            INSERT INTO ingest_rejections (
+                board_id, external_id, url, reason, source_updated_at, content_hash, rules_version
+            )
+            VALUES ($1, $2, $3, $4, $5, $6, $7)
             ON CONFLICT (board_id, external_id) DO UPDATE SET
                 url = EXCLUDED.url,
                 reason = EXCLUDED.reason,
                 source_updated_at = EXCLUDED.source_updated_at,
+                content_hash = EXCLUDED.content_hash,
+                rules_version = EXCLUDED.rules_version,
                 rejected_at = now()
             """,
             board_id,
@@ -49,13 +57,16 @@ class RejectionsRepo:
             url,
             reason,
             source_updated_at,
+            content_hash,
+            rules_version,
         )
 
     async def get(self, board_id: int, external_id: str) -> Rejection | None:
         """Return the rejection, or None if there is none."""
         row = await self._db.fetchrow(
             """
-            SELECT board_id, external_id, url, reason, source_updated_at, rejected_at
+            SELECT board_id, external_id, url, reason, source_updated_at, content_hash,
+                   rules_version, rejected_at
             FROM ingest_rejections
             WHERE board_id = $1 AND external_id = $2
             """,
@@ -68,7 +79,8 @@ class RejectionsRepo:
         """Return a board's rejections by external ID."""
         rows = await self._db.fetch(
             """
-            SELECT board_id, external_id, url, reason, source_updated_at, rejected_at
+            SELECT board_id, external_id, url, reason, source_updated_at, content_hash,
+                   rules_version, rejected_at
             FROM ingest_rejections
             WHERE board_id = $1
             """,
