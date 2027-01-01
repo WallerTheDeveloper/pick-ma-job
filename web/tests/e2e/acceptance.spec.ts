@@ -123,6 +123,110 @@ async function expectAccessible(page: Page, state: string) {
   expect(violations.map(({ id, nodes }) => ({ id, targets: nodes.map(({ target }) => target.join(" ")) })), state).toEqual([])
 }
 
+/**
+ * Scrolls the window through a chapter and returns the texts of the elements that never show whole.
+ * Playwright's own scrolling would also scroll a box that clips its content, which a visitor can't do.
+ */
+async function unreadable(page: Page, id: string, selector: string) {
+  return page.evaluate(
+    async ([id, selector]) => {
+      const chapter = document.getElementById(id)!
+      const left = new Set(chapter.querySelectorAll(selector))
+      const top = window.scrollY + chapter.getBoundingClientRect().top
+      for (let y = 0; y <= chapter.offsetHeight; y += 50) {
+        window.scrollTo(0, top + y)
+        await new Promise(requestAnimationFrame)
+        for (const element of left) {
+          const rect = element.getBoundingClientRect()
+          const x = rect.left + rect.width / 2
+          const ends = [rect.top + 2, rect.bottom - 2].map((y) => document.elementFromPoint(x, y))
+          if (rect.height > 0 && ends.every((end) => element.contains(end))) left.delete(element)
+        }
+      }
+      return [...left].map((element) => element.textContent)
+    },
+    [id, selector] as const,
+  )
+}
+
+/** The sizes of the parts that change when the wait for the script is over. */
+function waitingSizes(page: Page) {
+  return page
+    .locator("#chat, #add, #chat > .pin, #add > .pin, .chat, #add .mock, #add .steps")
+    .evaluateAll((all) => all.map((element) => [element.className, element.clientHeight]))
+}
+
+for (const [width, height] of [
+  [1280, 800],
+  [768, 800],
+  [390, 800],
+  [340, 800],
+  [568, 320],
+]) {
+  test.describe(`when the page script is missing, at ${width} x ${height} px`, () => {
+    test.use({ viewport: { width, height } })
+
+    test("the whole chat reply and every setup step can be read after the wait", async ({ page }) => {
+      await page.route("**/*.js", (route) => route.abort())
+      await page.goto("/#chat", { waitUntil: "commit" })
+      await expect(page.locator("html")).toHaveClass(/\bmotion\b/)
+      const shownSteps = page.locator("#add .steps li").filter({ visible: true })
+      await expect(shownSteps).toHaveCount(width < 900 ? 1 : 6)
+      await expect(page.locator(".chat")).toBeVisible({ timeout: 10_000 })
+      await expect(shownSteps).toHaveCount(6)
+      await expect(page.locator("#chat .cin > *")).toHaveCount(7)
+      await expect(page.locator("#add .steps li")).toHaveCount(6)
+      expect(await unreadable(page, "chat", ".cin > *")).toEqual([])
+      expect(await unreadable(page, "add", "h2, .steps li")).toEqual([])
+      await expectNoSidewaysScroll(page, width)
+    })
+
+    test("a script that starts after the wait runs the scenes as usual", async ({ page }) => {
+      /** The layout that the scenes leave at the end of the chapters. */
+      const sceneEnds = async () => {
+        const ends: unknown[] = []
+        for (const id of ["chat", "add"]) {
+          await scrollThrough(page, id, 1)
+          await settle(page)
+          ends.push(
+            await page.locator(`#${id}`).evaluate((chapter) =>
+              [...chapter.querySelectorAll(".pin, .chat, .cin, .mock, .cur, .steps li")].map((element) => {
+                const { top, height } = element.getBoundingClientRect()
+                return [element.className, Math.round(top), Math.round(height)]
+              }),
+            ),
+          )
+        }
+        return ends
+      }
+      await page.goto("/")
+      await expect(page.locator("html")).toHaveClass(/\blive\b/)
+      await page.evaluate(() => document.fonts.ready)
+      const sizesAtStart = await waitingSizes(page)
+      const inTime = await sceneEnds()
+
+      let release = () => {}
+      const released = new Promise<void>((resolve) => (release = resolve))
+      await page.route("**/*.js", async (route) => {
+        await released
+        await route.continue()
+      })
+      // Otherwise this is a reload, which starts from the last scroll position.
+      await page.goto("about:blank")
+      await page.goto("/", { waitUntil: "commit" })
+      await expect(page.locator("#start")).toBeAttached()
+      await page.evaluate(() => document.fonts.ready)
+      // The engine measures before `live`, so until the wait is over the sizes have to be the scenes' own.
+      expect(await waitingSizes(page)).toEqual(sizesAtStart)
+      await expect(page.locator(".chat")).toBeVisible({ timeout: 10_000 })
+      await expect(page.locator("html")).not.toHaveClass(/\blive\b/)
+      release()
+      await expect(page.locator("html")).toHaveClass(/\blive\b/)
+      expect(await sceneEnds()).toEqual(inTime)
+    })
+  })
+}
+
 for (const reducedMotion of ["no-preference", "reduce"] as const) {
   test(`loads and scrolls without errors or other hosts, with reduced motion: ${reducedMotion}`, async ({ page, baseURL }) => {
     const foreign: string[] = []
