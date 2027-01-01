@@ -85,6 +85,8 @@ async def test_missing_fields(
         ({"work_rights_countries": ("DE",) * 51}, ["work_rights_countries"]),
         ({"residence_country": "AN"}, ["residence_country"]),
         ({"target_titles": ("Cook",) * 51}, ["target_titles"]),
+        ({"target_titles": ("Cook", "a" * 201)}, ["target_titles"]),
+        ({"seniority": "a" * 101}, ["seniority"]),
         ({"cv_summary": "a" * 2001}, ["cv_summary"]),
         ({"work_modes": ("office",)}, ["work_modes"]),
         ({"work_modes": ("remote",) * 51}, ["work_modes"]),
@@ -93,6 +95,7 @@ async def test_missing_fields(
         ({"employment_types": ("freelance",)}, ["employment_types"]),
         ({"employment_types": ("intern",) * 51}, ["employment_types"]),
         ({"blacklist": ("Acme",) * 51}, ["blacklist"]),
+        ({"blacklist": ("Acme", "a" * 201)}, ["blacklist"]),
         ({"seen_job_ids": (uuid4(),) * 2001}, ["seen_job_ids"]),
         ({"limit": 0}, ["limit"]),
         ({"limit": -1, "languages": ("xx",)}, ["languages", "limit"]),
@@ -111,13 +114,51 @@ async def test_invalid_fields(
     assert repo.searches == embedder.texts == []
 
 
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("languages", ("en\0",)),
+        ("work_rights_countries", ("DE\0",)),
+        ("residence_country", "DE\0"),
+        ("target_titles", ("Cook", "Ch\0ef")),
+        ("seniority", "Senior\0"),
+        ("cv_summary", "\0Ten years."),
+        ("work_modes", ("remote\0",)),
+        ("preferred_countries", ("DE\0",)),
+        ("employment_types", ("intern\0",)),
+        ("blacklist", ("Acme", "\0")),
+    ],
+)
+async def test_nul_characters_are_invalid(
+    service: SearchService,
+    repo: FakeRepo,
+    embedder: FakeEmbedder,
+    field: str,
+    value: str | tuple[str, ...],
+) -> None:
+    with pytest.raises(InvalidFields) as error:
+        await service.search(replace(PROFILE, **{field: value}))
+    assert error.value.fields == [field]
+    assert repo.searches == embedder.texts == []
+
+
+async def test_error_does_not_echo_the_values(service: SearchService) -> None:
+    secret = "Secret" * 50
+    with pytest.raises(InvalidFields) as error:
+        await service.search(
+            replace(PROFILE, target_titles=(secret,), seniority=secret, blacklist=(secret,))
+        )
+    assert str(error.value) == "Invalid fields: target_titles, seniority, blacklist"
+
+
 async def test_maximums_are_accepted(service: SearchService, repo: FakeRepo) -> None:
-    """Blank items don't count."""
+    """Blank items and surrounding spaces don't count."""
     profile = await searched(
         service,
         repo,
-        target_titles=("Cook",) * 50 + ("", " "),
-        blacklist=("Acme",) * 50,
+        target_titles=(f" {'a' * 200} ",) * 50 + ("", " "),
+        seniority=f" {'a' * 100} ",
+        blacklist=(f" {'a' * 200} ",) * 50,
         seen_job_ids=(uuid4(),) * 2000,
         cv_summary="a" * 2000,
         limit=1,
