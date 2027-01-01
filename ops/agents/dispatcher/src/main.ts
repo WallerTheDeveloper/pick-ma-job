@@ -15,7 +15,7 @@ import { Notion } from './notion.ts'
 import { loadState, saveState } from './state.ts'
 import { botTokenReader, Telegram } from './telegram.ts'
 
-const CLEAR_TICK_MS = 1_000
+const TURN_TICK_MS = 1_000
 
 function log(line: string): void {
   process.stderr.write(`${new Date().toISOString()} ${line}\n`)
@@ -125,7 +125,7 @@ async function main(argv: string[]): Promise<void> {
 
   let timer: ReturnType<typeof setTimeout> | undefined
   let maintainTimer: ReturnType<typeof setTimeout> | undefined
-  let clearTimer: ReturnType<typeof setTimeout> | undefined
+  let turnTimer: ReturnType<typeof setTimeout> | undefined
   let stopping = false
   const loop = async (): Promise<void> => {
     try {
@@ -143,22 +143,20 @@ async function main(argv: string[]): Promise<void> {
     }
     if (!stopping) maintainTimer = setTimeout(maintain, config.maintainMs)
   }
-  // While a clear waits, look every second, so it lands right after the agent's turn ends.
-  const clears = async (): Promise<void> => {
-    if (dispatcher.hasPendingClears()) {
-      try {
-        await dispatcher.clearTick()
-      } catch (err) {
-        log(`clearing a session failed: ${(err as Error).message}`)
-      }
+  // Look every second, so what waits for the end of an agent's turn happens right after it.
+  const turns = async (): Promise<void> => {
+    try {
+      if (dispatcher.hasTurnWork()) await dispatcher.turnTick()
+    } catch (err) {
+      log(`following up on an agent's turn failed: ${(err as Error).message}`)
     }
-    if (!stopping) clearTimer = setTimeout(clears, CLEAR_TICK_MS)
+    if (!stopping) turnTimer = setTimeout(turns, TURN_TICK_MS)
   }
   const stop = async (): Promise<void> => {
     stopping = true
     if (timer) clearTimeout(timer)
     if (maintainTimer) clearTimeout(maintainTimer)
-    if (clearTimer) clearTimeout(clearTimer)
+    if (turnTimer) clearTimeout(turnTimer)
     server.stop()
     await dispatcher.serialize(async () => undefined)
     log('pmj-dispatcher stopped')
@@ -168,7 +166,7 @@ async function main(argv: string[]): Promise<void> {
   process.on('SIGINT', stop)
   await loop()
   if (control) {
-    void clears()
+    void turns()
     await maintain()
   }
 }

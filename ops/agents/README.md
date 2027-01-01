@@ -174,7 +174,7 @@ Agents with `github = true` in `agents.toml` (Sofia and the Amelias) follow `.cl
 - **Pre-push hook.** `launch.sh setup` sets `core.hooksPath` of `~/pmj/repo` to `hooks/`, so every agent worktree runs `hooks/pre-push`. It refuses a push unless the current branch is `agent/pmj-<n>-<slug>` or `agent/plan-<slug>` and the push goes to that same branch without deleting or rewriting it. On GitHub, the ruleset "master push protection" refuses every push to `master`, `release/*` and `versions/*` except the human's (D-182).
 - **Slots.** Each workflow agent also gets `~/pmj/slots/<name>` as a working directory (`--add-dir`), where the dispatcher puts its ticket worktrees.
 - **Sofia's plan branch** stays checked out across restarts while it exists on GitHub. Delete it on GitHub after its PR is merged, and her next start returns her worktree to `master`.
-- **Dispatcher.** `dispatcher/` polls Notion and GitHub every 60 seconds, starts Approved tickets on a free Amelia once their dependencies are Done and their Touches are free, and sends the other ticket events. It reverts Approved, Changes Requested and Not Approved After PR when anyone but the human sets them. See `dispatcher/README.md`.
+- **Dispatcher.** `dispatcher/` polls Notion and GitHub every 60 seconds, and sooner after a merge or a turn of a ticket's owner, starts Approved tickets on a free Amelia once their dependencies are Done and their Touches are free, and sends the other ticket events. It reverts Approved, Changes Requested and Not Approved After PR when anyone but the human sets them. See `dispatcher/README.md`.
 
 ## Node.js and the web/ checks
 

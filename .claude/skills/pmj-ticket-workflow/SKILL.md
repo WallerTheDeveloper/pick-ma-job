@@ -40,7 +40,7 @@ A ticket is complete when every property except PR link is set and all three sec
 
 ## Events
 
-Events arrive as `<channel source="pmj-events" type="…" ticket="PMJ-<n>" …>`. The dispatcher checks Notion and GitHub every 60 seconds and sends events only for changes your human made, on Agent tickets, and `ticket_closed` or `prepare_clear` when a ticket is Done or Dropped. Before `ticket_approved` it has already checked Depends on and Touches. If you are stopped, the dispatcher starts your session first, so an event may be the first message of a fresh session.
+Events arrive as `<channel source="pmj-events" type="…" ticket="PMJ-<n>" …>`. The dispatcher checks Notion and GitHub at least every 60 seconds and sends events only for changes your human made, on Agent tickets, and `ticket_closed` or `prepare_clear` when a ticket is Done or Dropped. Before `ticket_approved` it has already checked Depends on and Touches. If you are stopped, the dispatcher starts your session first, so an event may be the first message of a fresh session.
 
 | type | Goes to | Attributes |
 |---|---|---|
