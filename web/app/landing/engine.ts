@@ -97,8 +97,11 @@ export function startLanding(els: LandingElements, scenes: readonly Scene[]): ()
   window.addEventListener("resize", measure)
   // Older browsers don't have it.
   void (document.fonts as FontFaceSet | undefined)?.ready?.then(measure)
+  // The scenes draw before the stand-in ends, so that nothing fades from it to them. It can have other
+  // sizes than the scenes, so they measure again after it.
   measure()
   document.documentElement.classList.add("live")
+  measure()
 
   return () => {
     stopped = true

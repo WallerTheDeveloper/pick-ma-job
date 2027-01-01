@@ -152,7 +152,7 @@ async function unreadable(page: Page, id: string, selector: string) {
 /** The sizes of the parts that change when the wait for the script is over. */
 function waitingSizes(page: Page) {
   return page
-    .locator("#chat, #add, #chat > .pin, #add > .pin, .chat, #add .mock, #add .steps")
+    .locator("#story, #chat, #add, #story > .pin, #chat > .pin, #add > .pin, .hero, .chat, #add .mock, .steps")
     .evaluateAll((all) => all.map((element) => [element.className, element.clientHeight]))
 }
 
@@ -166,64 +166,73 @@ for (const [width, height] of [
   test.describe(`when the page script is missing, at ${width} x ${height} px`, () => {
     test.use({ viewport: { width, height } })
 
-    test("the whole chat reply and every setup step can be read after the wait", async ({ page }) => {
+    test("the whole chat reply and every step can be read after the wait", async ({ page }) => {
       await page.route("**/*.js", (route) => route.abort())
       await page.goto("/#chat", { waitUntil: "commit" })
       await expect(page.locator("html")).toHaveClass(/\bmotion\b/)
-      const shownSteps = page.locator("#add .steps li").filter({ visible: true })
-      await expect(shownSteps).toHaveCount(width < 900 ? 1 : 6)
+      const shownSteps = (id: string) => page.locator(`#${id} .steps li`).filter({ visible: true })
+      await expect(shownSteps("story")).toHaveCount(width < 900 ? 1 : 5)
+      await expect(shownSteps("add")).toHaveCount(width < 900 ? 1 : 6)
       await expect(page.locator(".chat")).toBeVisible({ timeout: 10_000 })
-      await expect(shownSteps).toHaveCount(6)
+      await expect(shownSteps("story")).toHaveCount(5)
+      await expect(shownSteps("add")).toHaveCount(6)
       await expect(page.locator("#chat .cin > *")).toHaveCount(7)
-      await expect(page.locator("#add .steps li")).toHaveCount(6)
+      expect(await unreadable(page, "story", "h1, .lede, .sub, .steps li")).toEqual([])
       expect(await unreadable(page, "chat", ".cin > *")).toEqual([])
       expect(await unreadable(page, "add", "h2, .steps li")).toEqual([])
       await expectNoSidewaysScroll(page, width)
     })
 
-    test("a script that starts after the wait runs the scenes as usual", async ({ page }) => {
-      /** The layout that the scenes leave at the end of the chapters. */
-      const sceneEnds = async () => {
-        const ends: unknown[] = []
-        for (const id of ["chat", "add"]) {
-          await scrollThrough(page, id, 1)
-          await settle(page)
-          ends.push(
-            await page.locator(`#${id}`).evaluate((chapter) =>
-              [...chapter.querySelectorAll(".pin, .chat, .cin, .mock, .cur, .steps li")].map((element) => {
-                const { top, height } = element.getBoundingClientRect()
-                return [element.className, Math.round(top), Math.round(height)]
-              }),
-            ),
-          )
+    for (const fonts of ["loaded", "still loading"] as const) {
+      test(`a script that starts after the wait runs the scenes as usual, with the fonts ${fonts}`, async ({ page }) => {
+        /** The layout that the scenes leave at the end of the chapters. */
+        const sceneEnds = async () => {
+          const ends: unknown[] = []
+          for (const id of ["story", "chat", "add"]) {
+            await scrollThrough(page, id, 1)
+            await settle(page)
+            ends.push(
+              await page.locator(`#${id}`).evaluate((chapter) =>
+                [...chapter.querySelectorAll(".pin, .tag, .chat, .cin, .mock, .cur, .steps li")].map((element) => {
+                  const { top, height } = element.getBoundingClientRect()
+                  return [element.className, Math.round(top), Math.round(height)]
+                }),
+              ),
+            )
+          }
+          return ends
         }
-        return ends
-      }
-      await page.goto("/")
-      await expect(page.locator("html")).toHaveClass(/\blive\b/)
-      await page.evaluate(() => document.fonts.ready)
-      const sizesAtStart = await waitingSizes(page)
-      const inTime = await sceneEnds()
+        // A page whose fonts never arrive doesn't get to `load`.
+        if (fonts === "still loading") await page.route("**/*.woff2", () => {})
+        const open = async () => {
+          await page.goto("/", { waitUntil: "commit" })
+          await expect(page.locator("#start")).toBeAttached()
+          if (fonts === "loaded") await page.evaluate(() => document.fonts.ready)
+        }
+        await open()
+        await expect(page.locator("html")).toHaveClass(/\blive\b/)
+        const sizesAtStart = await waitingSizes(page)
+        const inTime = await sceneEnds()
 
-      let release = () => {}
-      const released = new Promise<void>((resolve) => (release = resolve))
-      await page.route("**/*.js", async (route) => {
-        await released
-        await route.continue()
+        let release = () => {}
+        const released = new Promise<void>((resolve) => (release = resolve))
+        await page.route("**/*.js", async (route) => {
+          await released
+          await route.continue()
+        })
+        // Otherwise this is a reload, which starts from the last scroll position.
+        await page.goto("about:blank")
+        await open()
+        // So that nothing moves when the script starts in time.
+        expect(await waitingSizes(page)).toEqual(sizesAtStart)
+        await expect(page.locator(".chat")).toBeVisible({ timeout: 10_000 })
+        await expect(page.locator("html")).not.toHaveClass(/\blive\b/)
+        release()
+        await expect(page.locator("html")).toHaveClass(/\blive\b/)
+        expect(await sceneEnds()).toEqual(inTime)
+        expect(await page.evaluate(() => document.fonts.status)).toBe(fonts === "loaded" ? "loaded" : "loading")
       })
-      // Otherwise this is a reload, which starts from the last scroll position.
-      await page.goto("about:blank")
-      await page.goto("/", { waitUntil: "commit" })
-      await expect(page.locator("#start")).toBeAttached()
-      await page.evaluate(() => document.fonts.ready)
-      // The engine measures before `live`, so until the wait is over the sizes have to be the scenes' own.
-      expect(await waitingSizes(page)).toEqual(sizesAtStart)
-      await expect(page.locator(".chat")).toBeVisible({ timeout: 10_000 })
-      await expect(page.locator("html")).not.toHaveClass(/\blive\b/)
-      release()
-      await expect(page.locator("html")).toHaveClass(/\blive\b/)
-      expect(await sceneEnds()).toEqual(inTime)
-    })
+    }
   })
 }
 
