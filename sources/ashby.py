@@ -3,7 +3,7 @@
 from typing import Any
 from urllib.parse import quote
 
-from core.models import FetchResult, RawJob
+from core.models import FetchResult, Place, RawJob
 from sources.robots import (
     RobotsClient,
     distinct,
@@ -31,12 +31,20 @@ def _parse_job(job: dict[str, Any]) -> RawJob:
         title=required_text(job, "title"),
         location_text="; ".join(distinct(optional_text(place, "location") for place in places)),
         work_mode=optional_text(job, "workplaceType"),
-        countries=distinct(_parse_country(place) for place in places),
+        countries=_parse_countries(places),
         employment_type=optional_text(job, "employmentType"),
         source_posted_at=optional_datetime(job, "publishedAt"),
         description=optional_text(job, "descriptionPlain") or "",
         is_listed=_parse_is_listed(job.get("isListed")),
     )
+
+
+def _parse_countries(places: list[dict[str, Any]]) -> tuple[Place, ...]:
+    """Pair each place with its country; empty if no place has one."""
+    pairs = dict.fromkeys(
+        Place(optional_text(place, "location") or "", _parse_country(place)) for place in places
+    )
+    return tuple(pairs) if any(pair.country for pair in pairs) else ()
 
 
 def _parse_country(place: dict[str, Any]) -> str | None:

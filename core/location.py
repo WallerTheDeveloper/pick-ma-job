@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, NamedTuple
 
-from core.models import RawJob
+from core.models import Place, RawJob
 
 WorkMode = Literal["onsite", "hybrid", "remote"]
 
@@ -232,7 +232,7 @@ class LocationParser:
         """Read the work mode, then the countries that matter for it."""
         mode = _work_mode(job)
         remote = mode == "remote"
-        countries = self._read_country_fields(job.countries, with_groups=remote)
+        countries = self._place_countries(job.countries, remote)
         if not remote:
             if not countries:
                 countries = self._named_countries(job.location_text)
@@ -240,7 +240,8 @@ class LocationParser:
                 countries = self._office_countries(job)
             return ParsedLocation(mode, tuple(sorted(countries)), None)
         if countries:
-            return ParsedLocation(mode, (), tuple(sorted(countries)))
+            is_worldwide = countries.issuperset(WORLDWIDE)
+            return ParsedLocation(mode, (), WORLDWIDE if is_worldwide else tuple(sorted(countries)))
         return ParsedLocation(mode, (), self._remote_countries(job.location_text))
 
     def names_city(self, text: str) -> bool:
@@ -310,17 +311,34 @@ class LocationParser:
                 if key.isascii() and len(key) >= 3:
                     self._cities[key] = self._cities.get(key, ()) + city
 
-    def _read_country_fields(self, values: tuple[str, ...], with_groups: bool) -> set[str]:
-        """Read Ashby's `addressCountry` values, where a code is always a country."""
+    def _place_countries(self, places: tuple[Place, ...], remote: bool) -> set[str]:
+        """Read each place's country field, or its text if the field gives no country.
+
+        Empty if no field gives a country: the location text is then read as a whole.
+        """
+        fields = [self._read_country_field(place.country or "", remote) for place in places]
+        found = {country for countries in fields for country in countries}
+        if not found:
+            return found
+        for place, countries in zip(places, fields, strict=True):
+            if not countries:
+                found.update(
+                    self._remote_countries(place.text) or ()
+                    if remote
+                    else self._named_countries(place.text)
+                )
+        return found
+
+    def _read_country_field(self, value: str, with_groups: bool) -> set[str]:
+        """Read an Ashby `addressCountry`, where a code is always a country."""
         found: set[str] = set()
-        for value in values:
-            for piece in self._pieces(value):
-                for part in piece.split(","):
-                    key = _normalize(part)
-                    readings = self._codes.get(key.upper()) or self._lookup_name(key)
-                    found.update(r.country for r in readings if r.admin1 is None)
-                    if with_groups:
-                        found |= _GROUPS.get(key, frozenset())
+        for piece in self._pieces(value):
+            for part in piece.split(","):
+                key = _normalize(part)
+                readings = self._codes.get(key.upper()) or self._lookup_name(key)
+                found.update(r.country for r in readings if r.admin1 is None)
+                if with_groups:
+                    found |= _GROUPS.get(key, frozenset())
         return found
 
     def _remote_countries(self, text: str) -> tuple[str, ...] | None:
