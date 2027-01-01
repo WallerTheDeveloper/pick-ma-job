@@ -57,6 +57,20 @@ async def test_removes_dead_and_stale_jobs_and_changes_nothing_else(
     assert counts.seconds > 0
 
 
+async def test_removes_unlisted_jobs(pipeline: Pipeline, cleanup: Cleanup) -> None:
+    await pipeline.add_board("acme", [ashby_job(1), ashby_job(2), ashby_job(3)])
+    await pipeline.run()
+    pipeline.apis.boards["acme"] = [
+        ashby_job(1, isListed=False),
+        ashby_job(2, isListed=True),
+        ashby_job(3),
+    ]
+    counts = await cleanup()
+    assert (counts.boards_ok, counts.dead, counts.stale) == (1, 1, 0)
+    assert await pipeline.titles() == ["Engineer 2", "Engineer 3"]
+    assert (await last_cleanup(pipeline)).counts["removed"] == {"dead": 1, "stale": 0}
+
+
 @pytest.mark.parametrize("failure", [500, 404, httpx.ConnectError("no route"), [{"id": "x"}]])
 async def test_failed_board_keeps_its_jobs(
     pipeline: Pipeline, cleanup: Cleanup, failure: int | Exception | list

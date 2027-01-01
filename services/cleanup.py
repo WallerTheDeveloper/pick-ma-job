@@ -115,7 +115,8 @@ class CleanupService:
             await self._boards.record_failure(board.id, result.http_status, FAILURE_LIMIT)
             counts.boards_failed += 1
             return
-        for external_id in stored.keys() - {job.external_id for job in result.jobs}:
+        listed = {job.external_id for job in result.jobs if job.is_listed}
+        for external_id in stored.keys() - listed:
             # One at a time: holding several row locks could deadlock with a manual run.
             counts.dead += await self._jobs.delete(board.id, [external_id])
         await self._boards.record_success(board.id, result.http_status)
