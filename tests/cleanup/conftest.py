@@ -2,6 +2,7 @@
 
 from collections.abc import AsyncIterator, Awaitable, Callable
 
+import asyncpg
 import pytest
 
 from services.cleanup import CleanupCounts, CleanupService
@@ -24,9 +25,12 @@ Cleanup = Callable[[], Awaitable[CleanupCounts]]
 
 
 @pytest.fixture
-async def cleanup(pipeline: Pipeline) -> AsyncIterator[Cleanup]:
-    """Does one cleanup of the pipeline's database."""
+async def cleanup(pipeline: Pipeline, database_url: str) -> AsyncIterator[Cleanup]:
+    """Does one cleanup of the pipeline's database, on a pool like the command's."""
     clock = pipeline.clock
-    async with SourceClient(USER_AGENT, 1.0, clock=clock, sleep=clock.sleep) as http:
+    async with (
+        asyncpg.create_pool(database_url, min_size=1, max_size=2) as pool,
+        SourceClient(USER_AGENT, 1.0, clock=clock, sleep=clock.sleep) as http,
+    ):
         client = RobotsClient(http, USER_AGENT)
-        yield lambda: CleanupService(pipeline.pool, client, stale_days=60).run()
+        yield lambda: CleanupService(pool, client, stale_days=60).run()

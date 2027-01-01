@@ -100,6 +100,10 @@ class RunsRepo:
         """
         return await self._db.fetchval("SELECT pg_try_advisory_lock(hashtext('pipeline_manual'))")
 
+    async def try_lock_cleanup(self) -> bool:
+        """Like `try_lock_manual`, but for cleanups; neither lock blocks the other."""
+        return await self._db.fetchval("SELECT pg_try_advisory_lock(hashtext('pipeline_cleanup'))")
+
     async def manual_lock_held(self) -> bool:
         """Return whether a manual run is at work, without taking its lock even for a moment."""
         # PostgreSQL shows the 64-bit key of the lock as two halves.
