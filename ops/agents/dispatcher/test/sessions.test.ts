@@ -184,7 +184,7 @@ describe('Notion createDraft', () => {
       calls.push({ url, method: init.method ?? 'GET', body: JSON.parse(String(init.body)) })
       return new Response(JSON.stringify({ id: 'new', url: 'https://www.notion.so/new' }))
     }) as unknown as typeof fetch
-    const url = await new Notion('tok', [], fetchImpl, 'https://n').createDraft('ds-1', 'Add retries', 'Why.\n\nWhat is left.')
+    const url = await new Notion('tok', [], fetchImpl, 'https://n').createDraft('ds-1', 'Add retries', 'Why.\n\nWhat is left.', 5)
     expect(url).toBe('https://www.notion.so/new')
     expect(calls[0]!.url).toBe('https://n/v1/pages')
     expect(calls[0]!.method).toBe('POST')
@@ -194,6 +194,7 @@ describe('Notion createDraft', () => {
         Name: { title: [{ type: 'text', text: { content: 'Add retries' } }] },
         Origin: { select: { name: 'Agent' } },
         Status: { status: { name: 'Draft' } },
+        'Estimated time (min)': { number: 5 },
       },
       children: ['Why.', 'What is left.'].map((content) => ({
         object: 'block',
@@ -201,6 +202,8 @@ describe('Notion createDraft', () => {
         paragraph: { rich_text: [{ type: 'text', text: { content } }] },
       })),
     })
+    await new Notion('tok', [], fetchImpl, 'https://n').createDraft('ds-1', 'Add retries', 'Why.', null)
+    expect(calls[1]!.body.properties).not.toHaveProperty('Estimated time (min)')
   })
 })
 

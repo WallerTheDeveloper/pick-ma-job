@@ -117,7 +117,7 @@ async function main(argv: string[]): Promise<void> {
       agentMessage: (from, to, text) => dispatcher.agentMessage(from, to, text),
       clearRequest: (agent) => dispatcher.clearRequest(agent),
       keepRequest: (agent) => dispatcher.keepRequest(agent),
-      addBacklog: (from, title, text) => dispatcher.addBacklog(from, title, text),
+      addBacklog: (from, title, text, estimatedMinutes) => dispatcher.addBacklog(from, title, text, estimatedMinutes),
       proposeDecision: (from, kind, title, text) => dispatcher.proposeDecision(from, kind, title, text),
     }),
   })

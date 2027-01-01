@@ -32,11 +32,18 @@ Never change a ticket whose Origin is Human, and never change Origin. Never set 
 ## Ticket format
 
 - **Name:** `T<nn> <title>`. Notion adds the Ticket ID, PMJ-<n>.
-- **Properties:** Origin = Agent; Goal (one sentence); Size (S, M or L); Priority (HIGH, MEDIUM or LOW); Plan (the plan's name, such as `v2.0.0-landing`); Depends on (tickets that must be Done first); Touches (folders or files the ticket changes, one per line); PR link (set by Amelia).
+- **Properties:** Origin = Agent; Goal (one sentence); Size (S, M or L); Estimated time (min) (a whole number, see below); Priority (HIGH, MEDIUM or LOW); Plan (the plan's name, such as `v2.0.0-landing`); Depends on (tickets that must be Done first); Touches (folders or files the ticket changes, one per line); PR link (set by Amelia).
 - **Page content:** sections Problem, Design and Acceptance criteria. The criteria are checkboxes.
 - One page "Plan: <name>" per plan under Project Management.
 
 A ticket is complete when every property except PR link is set and all three sections have content. Touches must be precise: two tickets whose Touches overlap never run at the same time.
+
+**Estimated time (min)** is the minutes an agent works on the ticket, from In Progress until its PR is open. Whoever creates the ticket sets it, without asking the human for a number: Sofia on a full ticket, any agent through `add_backlog`.
+
+- Estimate an agent of this team, not a human developer. Ten tickets finished by 2027-01-01 took 1 to 6 minutes (S), 3 to 19 (M) and 34 to 43 (L).
+- Add the length of any long run the ticket needs, such as a full download. Leave out waiting for approval, a free agent or the review.
+- Change it only when the ticket's scope changes, so it can be compared with the time the ticket really took.
+- Tickets written before this field existed have none. Set it when you next revise one.
 
 ## Events
 

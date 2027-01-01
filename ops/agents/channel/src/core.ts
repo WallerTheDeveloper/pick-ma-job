@@ -159,7 +159,7 @@ export async function postToDispatcher(
 export const MAX_TITLE_CHARS = 200
 
 /** Validates add_backlog's arguments. */
-export function buildBacklog(from: string, args: unknown): { from: string; title: string; text: string } {
+export function buildBacklog(from: string, args: unknown): { from: string; title: string; text: string; estimatedMinutes: number } {
   const input = (typeof args === 'object' && args !== null ? args : {}) as Record<string, unknown>
   const title = typeof input.title === 'string' ? input.title.trim() : ''
   if (title === '') throw new EventError('title is required')
@@ -168,7 +168,13 @@ export function buildBacklog(from: string, args: unknown): { from: string; title
   }
   if (typeof input.text !== 'string' || input.text.trim() === '') throw new EventError('text is required')
   if (input.text.length > MAX_TEXT_CHARS) throw new EventError('text is too long')
-  return { from, title, text: input.text }
+  if (!isMinutes(input.estimated_minutes)) throw new EventError('estimated_minutes must be a whole number of at least 1')
+  return { from, title, text: input.text, estimatedMinutes: input.estimated_minutes }
+}
+
+/** A ticket's estimated time: whole minutes, at least 1. */
+export function isMinutes(value: unknown): value is number {
+  return Number.isSafeInteger(value) && (value as number) >= 1
 }
 
 export const MAX_DECISION_CHARS = 1000

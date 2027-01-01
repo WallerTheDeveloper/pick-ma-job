@@ -45,7 +45,7 @@ export type NotionPort = {
   setStatus(pageId: string, status: string): Promise<void>
   comment(pageId: string, text: string): Promise<void>
   /** Creates an Agent ticket in Draft; resolves with its URL. */
-  createDraft(dataSource: string, title: string, body: string): Promise<string>
+  createDraft(dataSource: string, title: string, body: string, estimatedMinutes: number | null): Promise<string>
   decisions(dataSource: string): Promise<DecisionPage[]>
   setDecisionStatus(pageId: string, status: string): Promise<void>
   /** Adds a Decisions row; resolves with "D-<n> <url>". */
@@ -630,9 +630,9 @@ export class Dispatcher {
   }
 
   /** Adds unfinished work as an Agent ticket in Draft. Resolves with the page's URL. */
-  async addBacklog(from: string, title: string, text: string): Promise<string> {
+  async addBacklog(from: string, title: string, text: string, estimatedMinutes: number | null): Promise<string> {
     const body = `${text}\n\nAdded as backlog by ${this.display(from)} (${from}).`
-    const url = await this.o.notion.createDraft(this.o.dataSource, title, body)
+    const url = await this.o.notion.createDraft(this.o.dataSource, title, body, estimatedMinutes)
     this.o.log(`${from} added backlog "${title}": ${url}`)
     return url
   }

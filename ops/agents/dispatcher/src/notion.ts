@@ -19,6 +19,7 @@ export const PROPS = {
   plan: 'Plan',
   touches: 'Touches',
   prLink: 'PR link',
+  estimatedTime: 'Estimated time (min)',
 } as const
 
 /** Property names of the Decisions database. "No" is its unique ID: D-<No>. */
@@ -204,14 +205,15 @@ export class Notion {
     })
   }
 
-  /** Creates an Agent ticket in Draft with only a Name and a note. Returns the page's URL. */
-  async createDraft(dataSource: string, title: string, body: string): Promise<string> {
+  /** Creates an Agent ticket in Draft with only a Name, a note and, when given, an estimated time. Returns the page's URL. */
+  async createDraft(dataSource: string, title: string, body: string, estimatedMinutes: number | null): Promise<string> {
     const result = await this.request('POST', '/v1/pages', {
       parent: { type: 'data_source_id', data_source_id: dataSource },
       properties: {
         [PROPS.name]: { title: [{ type: 'text', text: { content: title.slice(0, MAX_TEXT) } }] },
         [PROPS.origin]: { select: { name: 'Agent' } },
         [PROPS.status]: { status: { name: 'Draft' } },
+        ...(estimatedMinutes === null ? {} : { [PROPS.estimatedTime]: { number: estimatedMinutes } }),
       },
       children: textBlocks(body),
     })

@@ -24,9 +24,10 @@ If the tools are missing, the agent has no Notion access: say so to the human, d
 fields = """
 Properties: Name (title), Ticket ID (auto id PMJ-<n>, read-only), Origin (select: Agent, Human),
 Status (status), Depends on (relation to Tickets), Goal (text), Plan (select), Priority (select:
-HIGH, MEDIUM, LOW), Size (select: S, M, L), Touches (text: the folders or files the ticket changes,
-one per line), PR link (url). There is no Type, Parent, Assignee, Covers, Risk, Severity, Estimate
-or hitl property: those stay in the repo tree only and are never sent.
+HIGH, MEDIUM, LOW), Size (select: S, M, L), Estimated time (min) (number: BMad's `estimate`, in whole
+minutes), Touches (text: the folders or files the ticket changes, one per line), PR link (url). There
+is no Type, Parent, Assignee, Covers, Risk, Severity or hitl property: those stay in the repo tree
+only and are never sent.
 """
 
 reference = """
@@ -47,6 +48,7 @@ Create with API-post-page under the data source in `access`:
 - Origin: Agent, always, and never changed afterwards;
 - Status: [tickets.status].backlog;
 - Goal, Size, Priority and Touches from the ticket;
+- Estimated time (min): the ticket's `estimate`, a number;
 - Plan: the plan the ticket belongs to, such as v2.0.0-landing. Ask the human when the epic doesn't
   say. Naming a new plan adds the select option;
 - Depends on: the pages of the tickets in `after`;

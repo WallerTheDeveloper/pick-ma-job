@@ -1,0 +1,6 @@
+# Team overrides for Sofia's skill, bmad-agent-po. Merged over its customize.toml; lists append.
+
+[agent]
+persistent_facts = [
+  "Every ticket gets an `estimate`, and you propose it yourself: whole minutes of agent work, as \"Estimated time (min)\" in the pmj-ticket-workflow skill says. This replaces the rule in references/ticket.md to record an estimate only when the user gives one.",
+]
