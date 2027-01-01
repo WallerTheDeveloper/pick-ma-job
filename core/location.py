@@ -3,6 +3,8 @@
 Place names come from GeoNames (https://www.geonames.org, CC BY 4.0); the files are
 downloaded by `scripts/fetch_geonames.sh`. A place that can't be read for certain gives
 no country: a wrong country misleads the user more than a missing one.
+
+A change to this file needs a higher `RULES_VERSION` in `core/checks.py`.
 """
 
 import re
