@@ -278,6 +278,7 @@ def _record(job: Job) -> dict[str, Any]:
         "country_codes": job.country_codes,
         "remote_countries": job.remote_countries,
         "remote_check_needed": job.work_mode == "remote" and job.remote_countries is None,
+        "country_check_needed": job.work_mode != "remote" and not job.country_codes,
         "employment_type": job.employment_type,
         "posted_date": job.effective_posted_at.astimezone(UTC).date(),
         "language": job.language,

@@ -305,7 +305,8 @@ class JobsRepo:
         """Return the jobs that pass every hard filter, most similar first.
 
         Jobs of equal similarity are sorted newest first, and so are all jobs without a query
-        vector. Jobs without an embedding come last. The profile must be normalized as
+        vector. Jobs without an embedding come last. An on-site or hybrid job without a country
+        passes the country filters and is marked. The profile must be normalized as
         `SearchService` does it: the values are compared with the stored ones as they are.
         """
         # Compares with every job that passes; an index would rank first and filter afterwards.
@@ -314,13 +315,14 @@ class JobsRepo:
             SELECT id AS job_id, title, company_name AS company, location_text, work_mode,
                    country_codes, remote_countries,
                    work_mode = 'remote' AND remote_countries IS NULL AS remote_check_needed,
+                   work_mode <> 'remote' AND country_codes = '{}' AS country_check_needed,
                    employment_type,
                    (effective_posted_at AT TIME ZONE 'UTC')::date AS posted_date,
                    language, left(description_short, 600) AS snippet, url,
                    1 - (embedding <=> $1::text::halfvec) AS similarity
             FROM jobs
             WHERE language = ANY($2::text[])
-              AND (work_mode <> 'remote' AND country_codes && $3::text[]
+              AND (work_mode <> 'remote' AND (country_codes = '{}' OR country_codes && $3::text[])
                    OR work_mode = 'remote' AND (remote_countries IS NULL
                                                 OR remote_countries && ARRAY['*', $4::text]))
               AND company_name_norm <> ALL($5::text[])
@@ -329,7 +331,7 @@ class JobsRepo:
               AND (cardinality($8::text[]) = 0 OR employment_type = 'unknown'
                    OR employment_type = ANY($8::text[]))
               AND (cardinality($9::text[]) = 0 OR work_mode = 'remote'
-                   OR country_codes && $9::text[])
+                   OR country_codes = '{}' OR country_codes && $9::text[])
             ORDER BY embedding <=> $1::text::halfvec, effective_posted_at DESC, id
             LIMIT $10
             """,

@@ -95,6 +95,7 @@ async def test_every_value_of_a_candidate(add_job: AddJob, search: Search) -> No
             country_codes=("AT", "DE"),
             remote_countries=None,
             remote_check_needed=False,
+            country_check_needed=False,
             employment_type="full_time",
             posted_date=datetime(2026, 1, 10).date(),
             language="en",
@@ -160,6 +161,51 @@ async def test_remote(
     result = await search(work_rights_countries=("US",), residence_country="DE")
     assert [job.remote_check_needed for job in result] == ([check_needed] if found else [])
     assert [job.remote_countries for job in result] == ([countries or None] if found else [])
+    assert not any(job.country_check_needed for job in result)
+
+
+@pytest.mark.parametrize("work_mode", ["onsite", "hybrid"])
+@pytest.mark.parametrize("work_rights", [("DE",), ("US", "FR")])
+@pytest.mark.parametrize("preferred", [(), ("AT",)])
+async def test_no_country(
+    add_job: AddJob,
+    search: Search,
+    work_mode: str,
+    work_rights: tuple[str, ...],
+    preferred: tuple[str, ...],
+) -> None:
+    """The job passes both country filters, and is marked."""
+    job_id = await add_job(work_mode=work_mode, country_codes=())
+    result = await search(work_rights_countries=work_rights, preferred_countries=preferred)
+    assert [(job.job_id, job.country_check_needed) for job in result] == [(job_id, True)]
+
+
+@pytest.mark.parametrize("work_mode", ["onsite", "hybrid"])
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"languages": ("de",)},
+        {"work_modes": ("remote",)},
+        {"employment_types": ("intern",)},
+        {"blacklist": ("Acme",)},
+    ],
+)
+async def test_no_country_passes_no_other_filter(
+    add_job: AddJob, search: Search, work_mode: str, changes: dict[str, Any]
+) -> None:
+    job_id = await add_job(work_mode=work_mode, country_codes=())
+    assert await search(**changes) == []
+    assert await search(seen_job_ids=(job_id,)) == []
+    assert ids(await search()) == [job_id]
+
+
+async def test_remote_without_country_is_not_marked(add_job: AddJob, search: Search) -> None:
+    """Preferred countries don't hide it, and its residence filter still applies."""
+    await add_job(**remote("US"))
+    stored = {await add_job(**remote()), await add_job(**remote("DE"))}
+    result = await search(preferred_countries=("AT",))
+    assert set(ids(result)) == stored
+    assert [job.country_check_needed for job in result] == [False, False]
 
 
 async def test_blacklist_and_seen(add_job: AddJob, search: Search) -> None:
