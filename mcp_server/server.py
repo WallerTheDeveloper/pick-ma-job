@@ -45,10 +45,14 @@ residence. Send them on every search.
 4. Drop every candidate scoring below 7. Never mention dropped jobs.
 5. For each job with `remote_check_needed` true, call `get_job`. Drop the job unless the posting \
 explicitly says it is open to the user's country of residence.
-6. Show at most 20 jobs, each with score, title, company, location, a one-line reason and the \
+6. For each job with `country_check_needed` true, call `get_job` and check which country the \
+posting puts the job in. If the user may work in that country, show the job as usual. If it is \
+another country, drop the job. If you can't tell, show the job and say that its country isn't \
+confirmed.
+7. Show at most 20 jobs, each with score, title, company, location, a one-line reason and the \
 link. Fewer is fine.
-7. Tell the user to apply on the employer's page. Pick Ma Job never applies.
-8. Never invent facts about a job that aren't in the returned fields."""
+8. Tell the user to apply on the employer's page. Pick Ma Job never applies.
+9. Never invent facts about a job that aren't in the returned fields."""
 
 INSTRUCTIONS = f"Pick Ma Job searches current job postings. Follow these rules:\n{RULES}"
 SEARCH_JOBS = (
@@ -194,8 +198,9 @@ def create_mcp_server(state: State) -> MCPServer:
         preferred_countries: Annotated[
             tuple[str, ...],
             Field(
-                description="Only show on-site and hybrid jobs in these countries, as ISO 3166-1 "
-                f"alpha-2 codes. Empty means any. At most {MAX_LIST_ITEMS}."
+                description="Only return on-site and hybrid jobs in these countries, or with no "
+                "confirmed country. Give ISO 3166-1 alpha-2 codes. Empty means any. "
+                f"At most {MAX_LIST_ITEMS}."
             ),
         ] = (),
         employment_types: Annotated[
