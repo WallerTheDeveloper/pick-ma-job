@@ -92,13 +92,28 @@ afterEach(() => {
 })
 
 describe("with motion", () => {
-  test("starts by measuring every scene and rendering it at its own progress", () => {
+  test("starts by measuring every scene and rendering it at its own progress, before and after `live`", () => {
     const page = buildPage([3000, 3000, 3000], 4000)
     page.start()
-    expect(page.log).toEqual(["measure 0", "measure 1", "measure 2", "render 0", "render 1", "render 2"])
-    expect([0, 1, 2].map(page.rendered)).toEqual([[1], [0.5], [0]])
+    const round = ["measure 0", "measure 1", "measure 2", "render 0", "render 1", "render 2"]
+    expect(page.log).toEqual([...round, ...round])
+    expect([0, 1, 2].map(page.rendered)).toEqual([
+      [1, 1],
+      [0.5, 0.5],
+      [0, 0],
+    ])
     runAllFrames()
-    expect(page.log).toHaveLength(6)
+    expect(page.log).toHaveLength(12)
+  })
+
+  test("renders before the CSS's stand-in ends, and measures again after it", () => {
+    const page = buildPage([3000])
+    const log: string[] = []
+    const logWith = (name: string) => () => void log.push(`${name}, ${root.classList.contains("live") ? "live" : "waiting"}`)
+    page.scenes[0].measure.mockImplementation(logWith("measure"))
+    page.scenes[0].render.mockImplementation(logWith("render"))
+    page.start()
+    expect(log).toEqual(["measure, waiting", "render, waiting", "measure, live", "render, live"])
   })
 
   test("eases to the target, ends exactly on it and then rests", () => {
@@ -153,7 +168,7 @@ describe("with motion", () => {
   ])("gives the progress of a chapter: $chapter", ({ heights, scrollY, progress }) => {
     const page = buildPage(heights, scrollY)
     page.start()
-    expect(page.rendered(1)).toEqual([progress])
+    expect(page.rendered(1)).toEqual([progress, progress])
   })
 
   test("shows the active chapter in the header, at its target progress", () => {
@@ -225,11 +240,11 @@ test("with reduced motion, keeps every scene at its end and only updates the hea
   root.className = "js still"
   const page = buildPage([1000, 1000, 1000])
   page.start()
-  expect([0, 1, 2].map(page.rendered)).toEqual([[1], [1], [1]])
+  expect([0, 1, 2].map(page.rendered)).toEqual(Array(3).fill([1, 1]))
   expect(page.header()).toEqual({ fills: [1, 0, 0, 0], on: [0], name: "Name 0" })
 
   window.dispatchEvent(new Event("resize"))
-  expect([0, 1, 2].map(page.rendered)).toEqual([[1, 1], [1, 1], [1, 1]])
+  expect([0, 1, 2].map(page.rendered)).toEqual(Array(3).fill([1, 1, 1]))
   page.clear()
 
   page.scrollTo(1000)
@@ -267,5 +282,5 @@ test("starts in a browser without document.fonts", () => {
   expect(document.fonts).toBeUndefined()
   const page = buildPage([3000], 1000)
   page.start()
-  expect(page.rendered(0)).toEqual([0.5])
+  expect(page.rendered(0)).toEqual([0.5, 0.5])
 })

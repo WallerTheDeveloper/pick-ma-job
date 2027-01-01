@@ -128,15 +128,15 @@
   .motion:not(.live) :is(.chat, .typed, .pvs li) {
     animation: script-wait 4s step-end backwards;
   }
-  /* Without the script, nothing scrolls the chat panel or goes through the setup steps. So after the wait
-     both show in full, and their blocks grow to fit them. The chapters grow only if that isn't enough, so
+  /* Without the script, nothing scrolls the chat panel or goes through the steps. So after the wait they
+     all show in full, and their blocks grow to fit them. The chapters grow only if that isn't enough, so
      that the page doesn't move when the script starts late. Until the wait is over, the sizes are the
-     scenes' own, because the engine measures before it sets `live`. */
-  .motion:not(.live) :is(#chat, #add) {
+     scenes' own, so the page doesn't move when the script starts in time either. */
+  .motion:not(.live) :is(#story, #chat, #add) {
     height: auto;
     min-height: var(--len);
   }
-  .motion:not(.live) :is(#chat, #add) > .pin {
+  .motion:not(.live) :is(#story, #chat, #add) > .pin {
     height: auto;
     animation: script-wait-pin 4s step-end backwards;
   }
@@ -147,11 +147,15 @@
       script-wait-chat 4s step-end backwards;
   }
   @media (max-width: 899px) {
-    .motion:not(.live) #add .steps {
+    .motion:not(.live) .steps {
       animation: script-wait-steps 4s step-end backwards;
     }
+    /* They can leave no room for the scene, which keeps them away from the hero. */
+    .motion:not(.live) .stage .steps {
+      padding-top: 24px;
+    }
     /* Not every browser can animate `display`, so a waiting step is an invisible row without height. */
-    .motion:not(.live) #add .steps li:not(.on) {
+    .motion:not(.live) .steps li:not(.on) {
       display: list-item;
       animation: script-wait-step 4s step-end backwards;
     }
@@ -1206,6 +1210,7 @@
 @keyframes script-wait-steps {
   from {
     row-gap: 0;
+    padding-top: 0;
   }
 }
 @keyframes script-wait-step {
