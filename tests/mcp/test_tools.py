@@ -93,6 +93,21 @@ async def test_search_arguments_are_the_described_profile_fields(client: OneShot
     assert schema["required"] == ["languages", "work_rights_countries", "residence_country"]
 
 
+@pytest.mark.parametrize(
+    ("field", "limit"),
+    [
+        ("seniority", "At most 100 characters."),
+        ("target_titles", "each at most 200 characters."),
+        ("blacklist", "each at most 200 characters."),
+    ],
+)
+async def test_descriptions_state_the_text_limits(
+    client: OneShotClient, field: str, limit: str
+) -> None:
+    schema = (await client.tools())[0].input_schema
+    assert limit in schema["properties"][field]["description"]
+
+
 async def test_search_returns_at_most_limit_candidates_and_the_next_step(
     client: OneShotClient,
 ) -> None:
@@ -174,6 +189,14 @@ async def test_invalid_fields(client: OneShotClient, changes: dict[str, Any], fi
 async def test_missing_and_invalid_fields_together(client: OneShotClient) -> None:
     message = await failure(client, "search_jobs", PROFILE | {"languages": [], "limit": MARKER})
     assert message == f"Missing fields: languages. {ASK} Invalid fields: limit. {CORRECT}"
+
+
+@pytest.mark.parametrize("arguments", [{}, {"job_id": None}, {"job_id": ""}])
+async def test_missing_job_id(client: OneShotClient, arguments: dict[str, Any]) -> None:
+    message = await failure(client, "get_job", arguments)
+    assert message == (
+        "Missing fields: job_id. Take it from a `search_jobs` candidate, then call the tool again."
+    )
 
 
 async def test_invalid_job_id(client: OneShotClient) -> None:

@@ -25,9 +25,12 @@ from starlette.datastructures import State
 from core.models import EmploymentType, SearchProfile, WorkMode
 from repositories.jobs import Job, JobsRepo
 from services.search import (
+    MAX_COMPANY_CHARS,
     MAX_LIST_ITEMS,
     MAX_SEEN_JOB_IDS,
+    MAX_SENIORITY_CHARS,
     MAX_SUMMARY_CHARS,
+    MAX_TITLE_CHARS,
     InvalidFields,
     MissingFields,
     SearchService,
@@ -68,6 +71,10 @@ NEXT_STEP = f"Before you answer the user, follow these rules:\n{RULES}"
 UNAVAILABLE = "Search is unavailable right now. Try again later."
 JOB_GONE = "This job is no longer available."
 CRASHED = "Something went wrong on the server. Try again later."
+# The user can't know this ID, so unlike other missing fields it isn't asked for
+MISSING_JOB_ID = (
+    "Missing fields: job_id. Take it from a `search_jobs` candidate, then call the tool again."
+)
 
 _READ_ONLY = ToolAnnotations(read_only_hint=True)
 
@@ -119,6 +126,8 @@ def _safe_error(name: str, error: ToolError) -> ToolError:
             for item in details
             if item["type"] == "missing" and len(item["loc"]) == 1
         }
+        if "job_id" in missing:  # the only argument of `get_job`
+            return ToolError(MISSING_JOB_ID)
         return _fields_error(missing, {str(item["loc"][0]) for item in details} - missing)
     if isinstance(cause, ToolError):
         return ToolError(str(cause))  # raised by the tool itself; without the SDK's prefix
@@ -179,10 +188,17 @@ def create_mcp_server(state: State) -> MCPServer:
         ],
         target_titles: Annotated[
             tuple[str, ...],
-            Field(description=f"Job titles the user looks for. At most {MAX_LIST_ITEMS}."),
+            Field(
+                description=f"Job titles the user looks for. At most {MAX_LIST_ITEMS}, each at "
+                f"most {MAX_TITLE_CHARS} characters."
+            ),
         ] = (),
         seniority: Annotated[
-            str | None, Field(description="The user's level, such as `junior` or `senior`.")
+            str | None,
+            Field(
+                description="The user's level, such as `junior` or `senior`. "
+                f"At most {MAX_SENIORITY_CHARS} characters."
+            ),
         ] = None,
         cv_summary: Annotated[
             str | None,
@@ -211,7 +227,8 @@ def create_mcp_server(state: State) -> MCPServer:
             tuple[str, ...],
             Field(
                 description="Names of companies whose jobs the user never wants to see. Send it "
-                f"with every search. At most {MAX_LIST_ITEMS}."
+                f"with every search. At most {MAX_LIST_ITEMS}, each at most {MAX_COMPANY_CHARS} "
+                "characters."
             ),
         ] = (),
         seen_job_ids: Annotated[
