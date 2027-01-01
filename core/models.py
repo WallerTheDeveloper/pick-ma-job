@@ -25,6 +25,7 @@ class RawJob:
     description: str | None  # None = not fetched (light mode)
     is_listed: bool
     source_updated_at: datetime | None = None  # last change at the source, if it says
+    office_names: tuple[str, ...] = ()  # read only when the location gives no country
 
 
 @dataclass(frozen=True, slots=True)
